@@ -57,7 +57,7 @@ test('repair of a missing verified Atmos edition re-probes the replacement file'
   add('missing-atmos', missingPath, 'Song', 'Artist', 200)
   db.prepare("UPDATE tracks SET album = ?, atmos_verified = 1 WHERE id = 'missing-atmos'").run('Album')
   t.mock.method(mm, 'parseFile', async () => ({
-    common: { title: 'Song', artist: 'Artist', album: 'Album', genre: ['Electronic'] },
+    common: { title: 'Song', artist: 'Artist', album: 'Album', genres: ['Electronic'] },
     format: { duration: 200, codec: 'E-AC-3', container: 'MPEG-4' },
   }))
   const quality = require('../electron/quality')

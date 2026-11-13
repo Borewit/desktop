@@ -209,7 +209,7 @@ class PhoneUploadService {
         const trackId = ghost?.id ?? randomUUID()
         if (ghost) this.db.prepare("UPDATE tracks SET file_path=?,file_hash=?,duration=?,download_source='mobile',audio_sha256=? WHERE id=?").run(candidate.target,digest,parsed.format.duration,digest,trackId)
         else this.db.prepare("INSERT INTO tracks (id,file_path,file_hash,title,artist,album,album_artist,duration,track_num,year,download_source,audio_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,'mobile',?)")
-          .run(trackId,candidate.target,digest,title,artist,album,clean(parsed.common.albumartist,''),parsed.format.duration,parsed.common.track?.no ?? null,parsed.common.year ?? null,digest)
+          .run(trackId,candidate.target,digest,title,artist,album,clean(parsed.common.albumArtist,''),parsed.format.duration,parsed.common.trackNumber ?? null,parsed.common.year ?? null,digest)
         recordTrackContentHash(this.db,trackId,digest,bytes)
         const stat = fs.statSync(candidate.target)
         savePhoneFileMetadata(this.db,trackId,parsed,{ artwork,mtimeMs:stat.mtimeMs })

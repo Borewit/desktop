@@ -40,7 +40,7 @@ test('imports real codec, bitrate, resolution, genres and artwork without replac
       genre TEXT,genres TEXT,download_source TEXT,bitrate INTEGER,last_modified REAL,artwork_path TEXT,liked INTEGER);
       INSERT INTO tracks (id,liked) VALUES ('existing-placeholder',1)`)
     savePhoneFileMetadata(db, 'existing-placeholder', {
-      common: { albumartist: 'Album Artist', track: { no: 4 }, year: 2026, genre: ['Jazz', 'Soul'] },
+      common: { albumArtist: 'Album Artist', trackNumber: 4, year: 2026, genres: ['Jazz', 'Soul'] },
       format: { codec: 'FLAC', lossless: true, sampleRate: 96000, bitsPerSample: 24, bitrate: 2345678 },
     }, { artwork: '/cache/artwork/original.webp', mtimeMs: 1234 })
     const row = db.prepare('SELECT * FROM tracks').get()

@@ -45,7 +45,7 @@ function qualityFields(meta) {
     sample_rate: Number(format.sampleRate) > 0 ? Math.round(format.sampleRate) : null,
     bit_depth: lossless && Number(format.bitsPerSample) > 0 ? Math.round(format.bitsPerSample) : null,
     atmos_verified: null,
-    isrc: normalizeIsrc(meta?.common?.isrc),
+    isrc: normalizeIsrc(meta?.common?.isrcs),
   }
 }
 

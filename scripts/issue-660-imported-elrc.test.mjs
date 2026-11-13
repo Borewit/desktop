@@ -50,7 +50,7 @@ test('#660: imported LRC can actually be embedded into a local MP3 and read back
   service.importLyrics(conn, 'one', raw, 'lrc')
   const selected = await service.getLyricsForSaving(conn, { trackId: 'one' }, 'imported')
   const prepared = fileLyrics.fromResult(selected)
-  const saved = fileLyrics.writeFileLyrics(audioFile, prepared.text, prepared.privateTag)
+  const saved = await fileLyrics.writeFileLyrics(audioFile, prepared.text, prepared.privateTag)
   assert.equal(saved.ok, true)
   assert.equal(saved.synced, true)
   const embedded = await fileLyrics.readFileLyrics(audioFile)

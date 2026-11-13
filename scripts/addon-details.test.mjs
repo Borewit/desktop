@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url)
 const { streamQuality, saveOnlineTracks } = require('../electron/online/sources.js')
 const { knownTagsOf } = require('../electron/download/postprocess.js')
 const { applyTags } = require('../electron/download/tagger.js')
+const mm = require('../electron/musicMetadata.js')
 
 test("a source's quality string is read: FLAC bit depth and rate, lossy bitrate", () => {
   assert.deepEqual(streamQuality('FLAC 16/44.1'), { codec: 'flac', lossless: 1, bit_depth: 16, sample_rate: 44100, bitrate: null })
@@ -51,10 +52,20 @@ test("an addon download is tagged with the addon's year, track, disc, ISRC and g
   fs.writeFileSync(file, minimalFlac())
   const done = await applyTags(file, { year: 1979, track: 1, disc: 1, isrc: known.isrc, genre: 'Funk' })
   assert.deepEqual([done.year, done.track, done.isrc, done.genre], [1979, 1, 'USSM19802930', 'Funk'])
-  const T = require('node-taglib-sharp')
-  const read = () => { const f = T.File.createFromPath(file); try { return { year: f.tag.year, track: f.tag.track, disc: f.tag.disc, isrc: f.tag.isrc, genres: f.tag.genres } } finally { f.dispose() } }
-  assert.deepEqual(read(), { year: 1979, track: 1, disc: 1, isrc: 'USSM19802930', genres: ['Funk'] })
+  const read = async () => {
+    const meta = await mm.parseFile(file, { duration: false })
+    const common = meta.common
+    return {
+      year: common.year,
+      track: common.trackNumber,
+      disc: common.discNumber,
+      isrc: common.isrcs?.[0],
+      genres: common.genres,
+    }
+  }
+  assert.deepEqual(await read(), { year: 1979, track: 1, disc: 1, isrc: 'USSM19802930', genres: ['Funk'] })
   // What the file has stays.
   await applyTags(file, { year: 2001, genre: 'Pop' })
-  assert.deepEqual([read().year, read().genres], [1979, ['Funk']])
+  const kept = await read()
+  assert.deepEqual([kept.year, kept.genres], [1979, ['Funk']])
 })

@@ -33,7 +33,7 @@ test('replacement artwork is embedded in the audio file as a front cover', async
   }).png().toBuffer()
   const normalized = await normalizeArtwork(`data:image/png;base64,${source.toString('base64')}`)
 
-  writeEmbeddedArtwork(file, normalized)
+  await writeEmbeddedArtwork(file, normalized)
 
   const metadata = await mm.parseFile(file, { duration: true, skipCovers: false })
   const pictures = metadata.common.picture || []

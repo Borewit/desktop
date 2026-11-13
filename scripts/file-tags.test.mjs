@@ -39,12 +39,12 @@ async function scan(file) {
     title: c.title ?? null,
     artist: c.artist ?? null,
     album: c.album ?? null,
-    album_artist: c.albumartist ?? null,
-    track_num: c.track?.no ?? null,
+    album_artist: c.albumArtist ?? null,
+    track_num: c.trackNumber ?? null,
     year: c.year ?? null,
-    genres: c.genre ?? [],
-    comment: (c.comment || []).map(entry => (typeof entry === 'string' ? entry : entry?.text)).filter(Boolean),
-    label: c.label ?? [],
+    genres: c.genres ?? [],
+    comment: (c.comments || []).map(entry => (typeof entry === 'string' ? entry : entry?.text)).filter(Boolean),
+    label: c.labels ?? [],
     tagTypes: meta.format.tagTypes,
     duration: meta.format.duration,
   }
@@ -78,7 +78,7 @@ test('Edit Track saves the title, artist and other tags into the file', async (t
   }
   const edits = fileTagEdits(saved)
   assert.deepEqual(Object.keys(edits).sort(), ['album', 'album_artist', 'artist', 'comment', 'genre', 'genres', 'record_label', 'title', 'track_num', 'year'])
-  writeFileTags(file, edits)
+  await writeFileTags(file, edits)
 
   const tags = await scan(file)
   assert.equal(tags.title, 'Новое название')
@@ -98,8 +98,8 @@ test('Edit Track saves the title, artist and other tags into the file', async (t
 
 test('a second edit changes only what it sends, and an emptied field is removed', async (t) => {
   const file = tempMp3(t)
-  writeFileTags(file, fileTagEdits({ title: 'Old title', artist: 'Old artist', album: 'Album', year: 1999, track_num: 3, comment: 'note' }))
-  writeFileTags(file, fileTagEdits({ title: 'New title', album: null, year: null }))
+  await writeFileTags(file, fileTagEdits({ title: 'Old title', artist: 'Old artist', album: 'Album', year: 1999, track_num: 3, comment: 'note' }))
+  await writeFileTags(file, fileTagEdits({ title: 'New title', album: null, year: null }))
 
   const tags = await scan(file)
   assert.equal(tags.title, 'New title')
@@ -110,13 +110,13 @@ test('a second edit changes only what it sends, and an emptied field is removed'
   assert.equal(tags.year, null, 'an emptied year is removed')
 })
 
-test('nothing to write leaves the file untouched', (t) => {
+test('nothing to write leaves the file untouched', async (t) => {
   const file = tempMp3(t)
   const before = fs.readFileSync(file)
-  writeFileTags(file, fileTagEdits({ energy: 0.5, clip_url: 'x' }))
+  await writeFileTags(file, fileTagEdits({ energy: 0.5, clip_url: 'x' }))
   assert.ok(before.equals(fs.readFileSync(file)))
 })
 
-test('a missing file is an error, not a silent no-op', () => {
-  assert.throws(() => writeFileTags(path.join(os.tmpdir(), 'lokal-no-such-file.mp3'), { title: 'x' }), /File not found/)
+test('a missing file is an error, not a silent no-op', async () => {
+  await assert.rejects(writeFileTags(path.join(os.tmpdir(), 'lokal-no-such-file.mp3'), { title: 'x' }), /File not found/)
 })

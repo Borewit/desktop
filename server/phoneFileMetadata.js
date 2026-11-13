@@ -7,8 +7,8 @@ function savePhoneFileMetadata(db, id, meta, { artwork, mtimeMs }) {
   db.prepare(`UPDATE tracks SET download_source='mobile', album_artist=COALESCE(?,album_artist), track_num=COALESCE(?,track_num),
     year=COALESCE(?,year), genre=COALESCE(?,genre), genres=COALESCE(?,genres),
     bitrate=?, last_modified=?, artwork_path=COALESCE(?,artwork_path) WHERE id=?`)
-    .run(c.albumartist || null, c.track?.no || null, c.year || null,
-      c.genre?.[0] || null, c.genre?.length ? JSON.stringify(c.genre) : null,
+    .run(c.albumArtist || null, c.trackNumber || null, c.year || null,
+      c.genres?.[0] || null, c.genres?.length ? JSON.stringify(c.genres) : null,
       f.bitrate > 0 ? Math.round(f.bitrate / 1000) : null, mtimeMs, artwork || null, id)
   saveFields(db, id, qualityFields(meta), { fileChanged: true })
 }

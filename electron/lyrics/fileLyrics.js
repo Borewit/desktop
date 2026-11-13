@@ -16,14 +16,7 @@
 const fs = require('fs')
 const path = require('path')
 const { toPortableLyrics, toPrivateTag, PRIVATE_TAG } = require('./embedded')
-
-let taglib = null
-function lib() {
-  if (taglib === null) {
-    try { taglib = require('node-taglib-sharp') } catch { taglib = false }
-  }
-  return taglib || null
-}
+const tagWriter = require('../tagWriter')
 
 let mm = null
 function metadata() {
@@ -207,60 +200,32 @@ async function readFileLyrics(filePath) {
   return { text, synced: isSyncedText(text) }
 }
 
-function setPrivateField(T, file, value, tagName = PRIVATE_TAG) {
-  const types = T.TagTypes
-  const name = String(file.name || '').toLowerCase()
-  try {
-    if (/\.mp3$/.test(name)) {
-      const id3 = file.getTag(types.Id3v2, value != null)
-      if (!id3) return
-      for (const frame of id3.getFramesByClassType(T.Id3v2FrameClassType.UserTextInformationFrame) || []) {
-        if (frame.description === tagName) id3.removeFrame(frame)
-      }
-      if (value == null) return
-      const frame = T.Id3v2UserTextInformationFrame.fromDescription(tagName)
-      frame.text = [value]
-      id3.addFrame(frame)
-    } else if (/\.(m4a|mp4|aac|alac)$/.test(name)) {
-      const apple = file.getTag(types.Apple, value != null)
-      if (apple) apple.setItunesStrings('com.apple.iTunes', tagName, value == null ? undefined : value)
-    } else {
-      const xiph = file.getTag(types.Xiph, value != null)
-      if (xiph) xiph.setFieldAsStrings(tagName, ...(value == null ? [] : [value]))
-    }
-  } catch { /* a format without that tag: nothing to keep in sync */ }
+/** The lyrics tag the file already has decides the language and description. */
+function lyricsModel(meta) {
+  const entries = Array.isArray(meta?.common?.lyrics) ? meta.common.lyrics : []
+  const model = entries.find(entry => typeof entry?.text === 'string' && entry.text.trim()) || entries[0] || null
+  return {
+    language: /^[a-zA-Z]{3}$/.test(String(model?.language || '')) ? model.language : 'eng',
+    descriptor: String(model?.descriptor || ''),
+  }
 }
 
-/** USLT (+ SYLT when synced) on an MP3's ID3v2 tag. Empty text removes them. */
-function writeId3(T, file, text) {
-  const id3 = file.getTag(T.TagTypes.Id3v2, true)
-  const usltType = T.Id3v2FrameClassType.UnsynchronizedLyricsFrame
-  const syltType = T.Id3v2FrameClassType.SynchronizedLyricsFrame
-  const uslts = id3.getFramesByClassType(usltType) || []
-  const sylts = id3.getFramesByClassType(syltType) || []
-  // The frame being replaced decides language and description (e.g. "XXX").
-  const model = uslts.find(f => f.text && f.text.trim()) || uslts[0] || null
-  const language = (model?.language && model.language.length === 3) ? model.language : 'eng'
-  const description = model?.description || ''
-  for (const f of uslts) id3.removeFrame(f)
-  for (const f of sylts) id3.removeFrame(f)
-  if (!text) return
-
-  const uslt = T.Id3v2UnsynchronizedLyricsFrame.fromData(description, language, T.StringType.UTF16)
-  uslt.text = text
-  id3.addFrame(uslt)
-
-  if (isSyncedText(text)) {
-    const lines = parseLrc(text)
+/** The writer's lyrics patch for a file: SYLT only for ID3 formats. */
+function lyricsPatch(meta, text) {
+  const clean = String(text || '')
+  if (!clean) return null
+  if (!tagWriter.isId3(meta)) return clean
+  const { language, descriptor } = lyricsModel(meta)
+  const entry = { text: clean, language, descriptor }
+  if (isSyncedText(clean)) {
+    const lines = parseLrc(clean)
     if (lines.length) {
-      // (node-taglib-sharp exports the SYLT frame as Id3v2Synchronized and a
-      // SYLT line as Id3v2SynchronizedLyricsFrame.)
-      const sylt = T.Id3v2Synchronized.fromInfo('', language, T.Id3v2SynchronizedTextType.Lyrics, T.StringType.UTF16)
-      sylt.format = T.Id3v2TimestampFormat.AbsoluteMilliseconds
-      sylt.text = lines.map(([ms, line]) => new T.Id3v2SynchronizedLyricsFrame(ms, line))
-      id3.addFrame(sylt)
+      entry.contentType = 1
+      entry.timeStampFormat = 2
+      entry.syncText = lines.map(([timestamp, line]) => ({ timestamp, text: line }))
     }
   }
+  return entry
 }
 
 /**
@@ -268,26 +233,18 @@ function writeId3(T, file, text) {
  * @param text        LRC or plain text; empty removes the lyrics
  * @param privateTag  LOKAL_LYRICS JSON to keep alongside (word timings), or null
  */
-function writeFileLyrics(filePath, text, privateTag = null) {
-  const T = lib()
-  if (!T) throw new Error('Tag writer unavailable')
+async function writeFileLyrics(filePath, text, privateTag = null) {
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
   const clean = String(text || '').replace(/\r\n?/g, '\n').trim()
-  let file
   try {
-    file = T.File.createFromPath(filePath)
-    const hadId3v1 = typeof file.tagTypesOnDisk === 'number' && (file.tagTypesOnDisk & T.TagTypes.Id3v1) !== 0
-    if (/\.mp3$/i.test(filePath)) writeId3(T, file, clean)
-    else file.tag.lyrics = clean || undefined
-    setPrivateField(T, file, clean && privateTag ? privateTag : null)
-    // taglib adds an ID3v1 tag to MP3s that never had one; don't.
-    if (!hadId3v1 && /\.mp3$/i.test(filePath)) { try { file.removeTags(T.TagTypes.Id3v1) } catch {} }
-    file.save()
+    const meta = await tagWriter.parse(filePath)
+    await tagWriter.write(
+      filePath,
+      { lyrics: lyricsPatch(meta, clean) },
+      { appTags: { [PRIVATE_TAG]: clean && privateTag ? privateTag : null } }
+    )
   } catch (e) {
-    const busy = /EBUSY|EPERM|EACCES/i.test(String(e?.code || e?.message || ''))
-    throw new Error(busy ? 'The file is in use or read-only' : (e?.message || String(e)))
-  } finally {
-    try { file?.dispose() } catch {}
+    throw tagWriter.writeError(e, 'Could not write the lyrics')
   }
   return { ok: true, synced: isSyncedText(clean), empty: !clean }
 }
@@ -308,4 +265,4 @@ function sidecarFor(filePath) {
   return null
 }
 
-module.exports = { lyricsKind, fixMojibake, readFileLyrics, writeFileLyrics, fromResult, lyricsFromMeta, lyricsForEditor, isSyncedText, parseLrc, syltToLrc, sidecarFor, setPrivateField }
+module.exports = { lyricsKind, fixMojibake, readFileLyrics, writeFileLyrics, fromResult, lyricsFromMeta, lyricsForEditor, isSyncedText, parseLrc, lyricsPatch, syltToLrc, sidecarFor }

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { toTag, parse, fromMeta, readAddedDate, writeAddedDate, stampNewFile, stampAddedDates } = require('../electron/addedDate.js')
 const { DatabaseSync } = require('node:sqlite')
-const T = require('node-taglib-sharp')
+const mm = require('../electron/musicMetadata.js')
 
 // A tiny MP3: frames of MPEG-1 Layer III, 128 kbps, 44.1 kHz (417 bytes each).
 function mp3(filePath) {
@@ -23,9 +23,8 @@ function mp3(filePath) {
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lokal-added-date-'))
 const quiet = { log: { warn() {} } }
 
-function tagTypesOf(filePath) {
-  const file = T.File.createFromPath(filePath)
-  try { return file.tagTypesOnDisk } finally { file.dispose() }
+async function tagTypesOf(filePath) {
+  return (await mm.parseFile(filePath, { duration: false })).format.tagTypes
 }
 
 test('automatic date stamping preserves original downloaded AC-4 bytes', async t => {
@@ -38,7 +37,7 @@ test('automatic date stamping preserves original downloaded AC-4 bytes', async t
   t.after(() => db.close())
   db.exec('CREATE TABLE tracks (file_path TEXT, added_at INTEGER, codec TEXT)')
   db.prepare('INSERT INTO tracks VALUES (?, ?, ?)').run(file, 1760875200, 'AC-4')
-  assert.equal(stampNewFile(db, file), false)
+  assert.equal(await stampNewFile(db, file), false)
   assert.deepEqual(await stampAddedDates(db, [file]), { written: 0, failed: 0 })
   assert.deepEqual(fs.readFileSync(file), original)
   assert.equal(db.prepare('SELECT added_at FROM tracks').get().added_at, 1760875200)
@@ -64,18 +63,15 @@ test('an MP3 gets the tag without an ID3v1 tag', async () => {
     const file = path.join(dir, 'song.mp3')
     mp3(file)
     assert.equal(await readAddedDate(file), null)
-    writeAddedDate(file, 1760875200)
+    await writeAddedDate(file, 1760875200)
     assert.equal(await readAddedDate(file), 1760875200)
-    assert.equal(tagTypesOf(file) & T.TagTypes.Id3v1, 0, 'no ID3v1 tag added')
+    assert.ok(!(await tagTypesOf(file)).includes('ID3v1'), 'no ID3v1 tag added')
     // Written again: replaced, not a second frame.
-    writeAddedDate(file, 1760961600)
+    await writeAddedDate(file, 1760961600)
     assert.equal(await readAddedDate(file), 1760961600)
-    const tagged = T.File.createFromPath(file)
-    try {
-      const id3 = tagged.getTag(T.TagTypes.Id3v2, false)
-      const frames = id3.getFramesByClassType(T.Id3v2FrameClassType.UserTextInformationFrame).filter(f => f.description === 'LOKAL_ADDED')
-      assert.equal(frames.length, 1)
-    } finally { tagged.dispose() }
+    const tagged = await mm.parseFile(file, { duration: false })
+    const frames = (tagged.native['ID3v2.4'] || []).filter(frame => frame.id === 'TXXX:LOKAL_ADDED')
+    assert.equal(frames.length, 1)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -112,12 +108,12 @@ test("a new song gets now, whatever date its file came with", async () => {
   try {
     const file = path.join(dir, 'download.mp3')
     mp3(file)
-    writeAddedDate(file, 1500000000)
+    await writeAddedDate(file, 1500000000)
     const before = Math.floor(Date.now() / 1000)
-    assert.equal(stampNewFile(null, file, undefined, quiet), true)
+    assert.equal(await stampNewFile(null, file, undefined, quiet), true)
     const added = await readAddedDate(file)
     assert.ok(added >= before && added <= Math.floor(Date.now() / 1000) + 1)
-    assert.equal(stampNewFile(null, path.join(dir, 'missing.mp3'), undefined, quiet), false)
+    assert.equal(await stampNewFile(null, path.join(dir, 'missing.mp3'), undefined, quiet), false)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

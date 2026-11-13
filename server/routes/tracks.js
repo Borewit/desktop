@@ -654,7 +654,7 @@ router.put('/:id/genre', (req, res) => {
   res.json({ ok: true })
 })
 
-router.put('/:id', (req, res) => {
+router.put('/:id', async (req, res) => {
   const db = getDB()
   const currentTrack = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id)
   if (!currentTrack) return res.json({ error: 'Track not found' })
@@ -735,7 +735,7 @@ router.put('/:id', (req, res) => {
   const tagEdits = require('../../electron/fileComment').fileTagEdits(req.body || {})
   if (Object.keys(tagEdits).length && !String(currentTrack.file_path || '').startsWith('ghost://') && fs.existsSync(currentTrack.file_path)) {
     try {
-      require('../../electron/fileComment').writeFileTags(currentTrack.file_path, tagEdits)
+      await require('../../electron/fileComment').writeFileTags(currentTrack.file_path, tagEdits)
       require('../../electron/fileStamp').noteFileWritten(db, currentTrack.file_path)
     } catch (e) { return res.json({ error: `Couldn't save the tags into the file: ${e.message}` }) }
   }
@@ -785,7 +785,7 @@ router.put('/:id/artwork', async (req, res) => {
     if (hasLocalFile) {
       if (!fs.existsSync(filePath)) return res.json({ error: 'The audio file is missing; artwork was not changed.' })
       // Embed the new cover into the original audio, not just Lokal's artwork cache.
-      writeEmbeddedArtwork(filePath, buf)
+      await writeEmbeddedArtwork(filePath, buf)
       require('../../electron/fileStamp').noteFileWritten(db, filePath)
     }
 

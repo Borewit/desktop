@@ -122,7 +122,7 @@ async function readIsrc(filePath) {
   if (!lib || !isAudioFile(filePath)) return null
   try {
     const meta = await lib.parseFile(filePath, { duration: false, skipCovers: true })
-    const isrc = meta?.common?.isrc
+    const isrc = meta?.common?.isrcs
     const value = Array.isArray(isrc) ? isrc[0] : isrc
     return value ? String(value).replace(/[^A-Za-z0-9]/g, '').toUpperCase() : null
   } catch { return null }

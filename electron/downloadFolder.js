@@ -73,30 +73,16 @@ function freeName(dir, basename) {
 }
 
 function writeTrackNumber(filePath, number) {
-  const T = require('node-taglib-sharp')
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
-  let file
-  try {
-    file = T.File.createFromPath(filePath)
-    const mp3 = /\\.mp3$/i.test(filePath)
-    const hadId3v1 = typeof file.tagTypesOnDisk === 'number' && (file.tagTypesOnDisk & T.TagTypes.Id3v1) !== 0
-    file.tag.track = Math.max(1, Math.floor(Number(number) || 1))
-    if (mp3 && !hadId3v1) { try { file.removeTags(T.TagTypes.Id3v1) } catch {} }
-    try { require('./syltEncoding').aimpSafeSylt(T, file) } catch {}
-    file.save()
-  } catch (error) {
-    const busy = /EBUSY|EPERM|EACCES/i.test(String(error?.code || error?.message || ''))
-    throw new Error(busy ? 'The file is in use or read-only' : (error?.message || String(error)))
-  } finally {
-    try { file?.dispose() } catch {}
-  }
+  return require('./tagWriter').write(filePath, { trackNumber: Math.max(1, Math.floor(Number(number) || 1)) })
+    .catch(error => { throw require('./tagWriter').writeError(error) })
 }
 
 /**
  * assignedNumbers belongs to one download job, so files from a playlist get
  * consecutive numbers even before the scanner has inserted their database rows.
  */
-function placeDownload(db, filePath, relativeFolder, assignedNumbers = {}, explicitRoot = '') {
+async function placeDownload(db, filePath, relativeFolder, assignedNumbers = {}, explicitRoot = '') {
   if (!relativeFolder || !String(relativeFolder).trim() || !filePath || !fs.existsSync(filePath)) return { filePath, trackNum: null }
   if (!AUDIO_EXTS.has(path.extname(filePath).toLowerCase())) return { filePath, trackNum: null }
   let dir
@@ -125,7 +111,7 @@ function placeDownload(db, filePath, relativeFolder, assignedNumbers = {}, expli
   const key = process.platform === 'win32' ? dir.toLowerCase() : dir
   const number = Math.max(maxTrackNumber(db, dir), Number(assignedNumbers[key]) || 0) + 1
   try {
-    writeTrackNumber(target, number)
+    await writeTrackNumber(target, number)
     assignedNumbers[key] = number
     try { require('./fileStamp').noteFileWritten(db, target) } catch {}
     return { filePath: target, trackNum: number, dir }

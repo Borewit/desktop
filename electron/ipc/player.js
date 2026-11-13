@@ -28,10 +28,10 @@ function parsePeak(value) {
 
 function readReplayGain(common, format) {
   return {
-    trackGainDb: parseGainDb(common.replaygain_track_gain ?? format.trackGain),
-    trackPeak: parsePeak(common.replaygain_track_peak ?? format.trackPeak),
-    albumGainDb: parseGainDb(common.replaygain_album_gain ?? format.albumGain),
-    albumPeak: parsePeak(common.replaygain_album_peak ?? format.albumPeak),
+    trackGainDb: parseGainDb(common.replayGainTrackGain ?? format.trackGain),
+    trackPeak: parsePeak(common.replayGainTrackPeak ?? format.trackPeak),
+    albumGainDb: parseGainDb(common.replayGainAlbumGain ?? format.albumGain),
+    albumPeak: parsePeak(common.replayGainAlbumPeak ?? format.albumPeak),
   }
 }
 

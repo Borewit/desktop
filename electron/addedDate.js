@@ -20,6 +20,7 @@
 const fs = require('fs')
 const { isAc4Codec } = require('./quality/editionDuplicates')
 const { isMobileFolderPath } = require('./mobileSource')
+const tagWriter = require('./tagWriter')
 const { ensureTrackContentHashes, recordTrackContentHash } = require('./trackContentHashes')
 
 const TAG = 'LOKAL_ADDED'
@@ -75,28 +76,13 @@ async function readAddedDate(filePath) {
 }
 
 /** Writes the date (seconds since 1970) into the file's tags. Throws when the file can't be saved. */
-function writeAddedDate(filePath, seconds) {
-  let T
-  try { T = require('node-taglib-sharp') } catch { throw new Error('Tag writer unavailable') }
+async function writeAddedDate(filePath, seconds) {
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
   if (!Number.isFinite(Number(seconds))) throw new Error('No date')
-  const { setPrivateField } = require('./lyrics/fileLyrics')
-  const { aimpSafeSylt } = require('./syltEncoding')
-  let file
   try {
-    file = T.File.createFromPath(filePath)
-    const mp3 = /\.mp3$/i.test(filePath)
-    const hadId3v1 = typeof file.tagTypesOnDisk === 'number' && (file.tagTypesOnDisk & T.TagTypes.Id3v1) !== 0
-    setPrivateField(T, file, toTag(seconds), TAG)
-    // taglib adds an ID3v1 tag to MP3s that never had one; don't.
-    if (mp3 && !hadId3v1) { try { file.removeTags(T.TagTypes.Id3v1) } catch {} }
-    aimpSafeSylt(T, file)
-    file.save()
+    await tagWriter.write(filePath, {}, { appTags: { [TAG]: toTag(seconds) } })
   } catch (e) {
-    const busy = /EBUSY|EPERM|EACCES/i.test(String(e?.code || e?.message || ''))
-    throw new Error(busy ? 'The file is in use or read-only' : (e?.message || String(e)))
-  } finally {
-    try { file?.dispose() } catch {}
+    throw tagWriter.writeError(e)
   }
 }
 
@@ -105,11 +91,11 @@ function writeAddedDate(filePath, seconds) {
  * file gets `seconds` (now by default). -> true when it was written; a file
  * that can't be written is left as it was.
  */
-function stampNewFile(db, filePath, seconds = Math.floor(Date.now() / 1000), { log = console } = {}) {
+async function stampNewFile(db, filePath, seconds = Math.floor(Date.now() / 1000), { log = console } = {}) {
   // AC-4 downloads retain their original MP4 atoms; date added stays in SQLite.
   if (/\.ac4\.(?:m4a|mp4)$/i.test(filePath)) return false
   try {
-    writeAddedDate(filePath, seconds)
+    await writeAddedDate(filePath, seconds)
     if (db) require('./fileStamp').noteFileWritten(db, filePath)
     return true
   } catch (e) {
@@ -127,8 +113,8 @@ function applyToRow(db, trackId, seconds) {
 /**
  * Files read without the tag get the library's date (tracks.added_at) written
  * into them. -> { written, failed }. A file that's busy is tried again the
- * next time it's read without the tag. Writing is slow (taglib may rewrite the
- * whole file), so it lets the app breathe between files.
+ * next time it's read without the tag. Writing is slow (the writer may rewrite
+ * the whole file), so it lets the app breathe between files.
  */
 function recordHash(db, trackId, filePath) {
   try {
@@ -156,7 +142,7 @@ async function stampAddedDates(db, filePaths, { log = console } = {}) {
     await new Promise(resolve => setImmediate(resolve))
     try {
       recordHash(db, row.id, filePath)
-      writeAddedDate(filePath, seconds)
+      await writeAddedDate(filePath, seconds)
       recordHash(db, row.id, filePath)
       noteFileWritten(db, filePath)
       written++

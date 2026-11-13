@@ -69,7 +69,7 @@ test('an MP3 with USLT + SYLT (as Lokal writes them) is synced', async () => {
   const frame = Buffer.alloc(417); frame.writeUInt32BE(0xFFFB9064, 0)
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lokal-lrc-')), 'song.mp3')
   fs.writeFileSync(file, Buffer.concat(Array(40).fill(frame)))
-  fileLyrics.writeFileLyrics(file, '[00:21.65] Saigo no Kisu wa\n[00:26.60] Tabako no flavor ga shita\n[00:31.85] Nigakute')
+  await fileLyrics.writeFileLyrics(file, '[00:21.65] Saigo no Kisu wa\n[00:26.60] Tabako no flavor ga shita\n[00:31.85] Nigakute')
   const result = await fromFile(file)
   assert.equal(result.type, 'synced')
   assert.equal(sung(result)[1][0], 26.6)

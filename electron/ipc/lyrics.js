@@ -24,8 +24,8 @@ function registerLyricsHandlers(ipcMain) {
     return row.file_path
   }
   ipcMain.handle('lyrics:readFile', async (_, trackId) => fileLyrics.readFileLyrics(trackFilePath(trackId)))
-  ipcMain.handle('lyrics:writeFile', (_, trackId, text) => {
-    const result = fileLyrics.writeFileLyrics(trackFilePath(trackId), text)
+  ipcMain.handle('lyrics:writeFile', async (_, trackId, text) => {
+    const result = await fileLyrics.writeFileLyrics(trackFilePath(trackId), text)
     try { db.prepare('UPDATE tracks SET lyrics_kind = ? WHERE id = ?').run(fileLyrics.lyricsKind(text), trackId) } catch {}
     return result
   })
@@ -33,7 +33,7 @@ function registerLyricsHandlers(ipcMain) {
     const result = await service.getLyricsForSaving(db, { trackId, title, artist, album, duration }, providerId)
     if (!result?.lines?.some(line => line?.text || line?.bgText)) throw new Error('That lyrics source has no lyrics to insert')
     const { text, privateTag } = fileLyrics.fromResult(result)
-    const written = fileLyrics.writeFileLyrics(trackFilePath(trackId), text, privateTag)
+    const written = await fileLyrics.writeFileLyrics(trackFilePath(trackId), text, privateTag)
     try { db.prepare('UPDATE tracks SET lyrics_kind = ? WHERE id = ?').run(fileLyrics.lyricsKind(text), trackId) } catch {}
     return { ...written, source: providerId }
   })

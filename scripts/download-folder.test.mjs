@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const { targetFolder, placeDownload } = require('../electron/downloadFolder.js')
 const { DatabaseSync } = require('node:sqlite')
 
-test('AC-4 folder placement preserves bytes and its edition suffix on name collisions', t => {
+test('AC-4 folder placement preserves bytes and its edition suffix on name collisions', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lokal-ac4-folder-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const db = new DatabaseSync(':memory:')
@@ -19,7 +19,7 @@ test('AC-4 folder placement preserves bytes and its edition suffix on name colli
   for (let i = 0; i < 2; i++) {
     const source = path.join(root, 'song.ac4.m4a')
     fs.writeFileSync(source, original)
-    const placed = placeDownload(db, source, 'Downloads', {}, root)
+    const placed = await placeDownload(db, source, 'Downloads', {}, root)
     assert.equal(placed.error, undefined)
     assert.equal(placed.trackNum, null)
     assert.equal(path.basename(placed.filePath), i ? 'song (2).ac4.m4a' : 'song.ac4.m4a')
@@ -49,21 +49,21 @@ test('creates a relative folder inside the selected music root and rejects trave
   assert.throws(() => targetFolder(db, 'C:/outside'), /relative folder/)
 })
 
-test('moves downloads into the folder, numbers files before indexing, and moves lyric sidecars', t => {
+test('moves downloads into the folder, numbers files before indexing, and moves lyric sidecars', async t => {
   const { root, db } = fixture()
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const source = path.join(root, 'Artist', 'Album', 'song.mp3')
   mp3(source)
   fs.writeFileSync(path.join(path.dirname(source), 'song.lrc'), '[00:01.00]Line')
   const assigned = {}
-  const first = placeDownload(db, source, 'Downloads', assigned)
+  const first = await placeDownload(db, source, 'Downloads', assigned)
   assert.equal(first.filePath, path.join(root, 'Downloads', 'song.mp3'))
   assert.equal(first.trackNum, 1)
   assert.equal(fs.existsSync(first.filePath), true)
   assert.equal(fs.existsSync(path.join(root, 'Downloads', 'song.lrc')), true)
   const secondSource = path.join(root, 'other.mp3')
   mp3(secondSource)
-  const second = placeDownload(db, secondSource, 'Downloads', assigned)
+  const second = await placeDownload(db, secondSource, 'Downloads', assigned)
   assert.equal(second.trackNum, 2)
   assert.equal(fs.existsSync(second.filePath), true)
 })

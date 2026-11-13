@@ -1408,7 +1408,7 @@ class DownloadManager {
       return
     }
     const clean = (s) => String(s || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim().slice(0, 120)
-    const info = readInfo(found) || {}
+    const info = await readInfo(found) || {}
     const musicDir = libraryFiles.stagingDirectory(require('../storageLocations').downloadDirectory(job.settings, job.opts.outputDir), job.id)
     const artist = clean(String(info.artist || '').split(/;|\s\/\s/)[0]) || 'Unknown Artist'
     const album = clean(info.album) || clean(slskd.splitRemote(job.opts.filename).folder) || 'Singles'
@@ -1469,7 +1469,7 @@ class DownloadManager {
         finalPath = done.filePath
         this.moveJobPath(job, filepath, finalPath)
         // All writes finish in private staging before the scanner sees it.
-        if (!job.opts?.upgradeTrackId) require('../addedDate').stampNewFile(this.db(), finalPath)
+        if (!job.opts?.upgradeTrackId) await require('../addedDate').stampNewFile(this.db(), finalPath)
         if (!job.opts.explicitAtmosDownload) await require('./convert').validateAudio(finalPath, { ffmpeg: this.deps.findTools?.()?.ffmpeg })
         const name = path.basename(finalPath)
         if (!job.downloadedTracks.includes(name)) job.downloadedTracks.push(name)
@@ -1544,7 +1544,7 @@ class DownloadManager {
         const folder = String(job.settings?.download_folder || '').trim()
         if (folder && !job.opts.outputDir && !job.opts.upgradeTrackId) {
           const assigned = job.downloadFolderNumbers || (job.downloadFolderNumbers = {})
-          const placed = require('../downloadFolder').placeDownload(this.db(), finalPath, folder, assigned, job.settings?.download_root)
+          const placed = await require('../downloadFolder').placeDownload(this.db(), finalPath, folder, assigned, job.settings?.download_root)
           finalPath = placed.filePath
           releases.push(libraryFiles.hold(finalPath))
           if (placed.error) job.outputLines.push('[Lokal] ' + placed.error)

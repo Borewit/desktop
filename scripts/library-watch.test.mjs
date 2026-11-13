@@ -27,7 +27,7 @@ function fixture(t) {
   t.mock.method(scanMetadata, 'parseWithDeadline', async (file, opts) => {
     if (opts?.skipCovers === false) reads.push(path.basename(file))
     const own = tags[path.basename(file)] || {}
-    return { common: { title: own.title || path.basename(file, '.mp3'), artist: 'Band', track: { no: own.track ?? null } }, format: { duration: 200, bitrate: 320000 } }
+    return { common: { title: own.title || path.basename(file, '.mp3'), artist: 'Band', trackNumber: own.track ?? undefined }, format: { duration: 200, bitrate: 320000 } }
   })
   t.after(() => {
     // scanFolder starts the real fs.watch watcher; close it before removing

@@ -274,14 +274,14 @@ function scoreArtistCandidate(name, rawArtist) {
 // `preference` ('0' / '1') pins the choice for a whole scan; without it the
 // live setting is read.
 function pickPreferredArtist(common, preference = null) {
-  const rawArtist = (common.artist || common.albumartist || '').trim()
+  const rawArtist = (common.artist || common.albumArtist || '').trim()
   if (!rawArtist) return null
   const clean = preference == null ? preferCleanDownloadMetadata() : preference !== '0'
   if (!clean || isKnownCommaArtist(rawArtist)) return rawArtist
 
   const rawParts = rawArtist.split(/\s*,\s*/).map(part => part.trim()).filter(Boolean)
   const candidates = []
-  if (common.albumartist?.trim()) candidates.push(common.albumartist.trim())
+  if (common.albumArtist?.trim()) candidates.push(common.albumArtist.trim())
   if (Array.isArray(common.artists)) {
     for (const artist of common.artists) {
       if (artist?.trim()) candidates.push(artist.trim())
@@ -703,7 +703,7 @@ async function scanFolder(folderPath, {
       if (!rawArtist && artist) console.log(`[scanFolder] Fallback artist from folder: ${filePath} -> "${artist}"`)
       const minDuration = getMinDuration()
       if (duration < minDuration) { console.log(`[scanFolder] Skipped: ${filePath} - Too short (${duration}s)`); scanStatus.skipped++; scanStatus.done++; emitProgress(); continue }
-      if (getSkipDrumKit() && isDrumKit(title, c.album, c.genre?.[0])) { console.log(`[scanFolder] Skipped: ${filePath} - Drumkit pattern detected`); scanStatus.skipped++; scanStatus.done++; emitProgress(); continue }
+      if (getSkipDrumKit() && isDrumKit(title, c.album, c.genres?.[0])) { console.log(`[scanFolder] Skipped: ${filePath} - Drumkit pattern detected`); scanStatus.skipped++; scanStatus.done++; emitProgress(); continue }
       // Prefer an app-owned copy of the folder cover: UNC/WebDAV paths may
       // disappear when the NAS sleeps. Preserve any existing readable artwork
       // when transient server failures prevent a new extraction.
@@ -726,10 +726,10 @@ async function scanFolder(folderPath, {
       }
       const artwork = await extractArtwork(
         meta, trackId, localFolderArtwork || previousArtwork || folderArtwork)
-      const replaygain = c.replaygain_track_gain || null
+      const replaygain = c.replayGainTrackGain || null
       const audioQuality = quality.qualityFields(meta)
       audioQuality.atmos_verified = await quality.probeAtmosFile(filePath, { codec: audioQuality.codec })
-      batch.push({ id: trackId, file_path: filePath, file_hash: trackId, title, artist, album: c.album?.trim() || 'Unknown Album', album_artist: c.albumartist?.trim() || null, track_num: c.track?.no || null, year: c.year || null, genre: c.genre?.[0] || null, duration, artwork_path: artwork, bitrate: meta.format.bitrate ? Math.round(meta.format.bitrate / 1000) : null, last_modified: stat.mtimeMs, replaygain, quality: audioQuality, added: addedDate.fromMeta(meta), isNew: !existing, titleGuessed: !rawTitle, artistGuessed: !rawArtist })
+      batch.push({ id: trackId, file_path: filePath, file_hash: trackId, title, artist, album: c.album?.trim() || 'Unknown Album', album_artist: c.albumArtist?.trim() || null, track_num: c.trackNumber || null, year: c.year || null, genre: c.genres?.[0] || null, duration, artwork_path: artwork, bitrate: meta.format.bitrate ? Math.round(meta.format.bitrate / 1000) : null, last_modified: stat.mtimeMs, replaygain, quality: audioQuality, added: addedDate.fromMeta(meta), isNew: !existing, titleGuessed: !rawTitle, artistGuessed: !rawArtist })
       if (batch.length >= BATCH) { await insertBatch(batch); batch = [] }
     } catch { scanStatus.errors++ }
     scanStatus.done++; emitProgress()
@@ -1746,7 +1746,7 @@ function registerScannerHandlers(ipcMain) {
         if (!fs.existsSync(filePath)) return { error: 'The audio file is missing; artwork was not changed.' }
         // Write the cover into the audio's own metadata, so other music players
         // see the new image too. Don't report success if this step fails.
-        writeEmbeddedArtwork(filePath, buf)
+        await writeEmbeddedArtwork(filePath, buf)
         require('../fileStamp').noteFileWritten(db, filePath)
       }
       const artPath = await require('../artwork/thumb').writeCover(path.join(getStorageDir(), 'artwork'), String(trackId), buf, { overwrite: true })
@@ -1758,7 +1758,7 @@ function registerScannerHandlers(ipcMain) {
     }
   })
   ipcMain.handle('track:setGenre', (_, trackId, genre) => getDB().prepare('UPDATE tracks SET genre = ? WHERE id = ?').run(genre || null, trackId))
-  ipcMain.handle('track:update', (_, trackId, data) => {
+  ipcMain.handle('track:update', async (_, trackId, data) => {
     const db = getDB()
     const currentTrack = db.prepare('SELECT * FROM tracks WHERE id = ?').get(trackId)
     if (!currentTrack) return { error: 'Track not found' }
@@ -1830,7 +1830,7 @@ function registerScannerHandlers(ipcMain) {
     }
     const tagEdits = require('../fileComment').fileTagEdits(tagData)
     if (Object.keys(tagEdits).length && !String(currentTrack.file_path || '').startsWith('ghost://') && fs.existsSync(currentTrack.file_path)) {
-      try { require('../fileComment').writeFileTags(currentTrack.file_path, tagEdits); wroteFile = true }
+      try { await require('../fileComment').writeFileTags(currentTrack.file_path, tagEdits); wroteFile = true }
       catch (e) { return { error: `Couldn't save the tags into the file: ${e.message}` } }
     }
 
@@ -1862,7 +1862,7 @@ function registerScannerHandlers(ipcMain) {
           // iTunes/Cover Art Archive images need the same embedded-tag write as
           // the manual picker. Otherwise the new cover appears only in Lokal.
           const cover = await normalizeArtwork(await fs.readFile(result.artPath))
-          writeEmbeddedArtwork(filePath, cover)
+          await writeEmbeddedArtwork(filePath, cover)
           await fs.writeFile(result.artPath, cover)
           require('../fileStamp').noteFileWritten(db, filePath)
         }
@@ -2284,7 +2284,7 @@ async function indexSingleFile(filePath, opts = {}) {
   if (!rawTitle) console.log(`[indexSingleFile] Fallback title from filename: ${filePath} -> "${title}"`)
   if (!rawArtist) console.log(`[indexSingleFile] Fallback artist from folder: ${filePath} -> "${artist}"`)
   if (duration < getMinDuration()) return { error: 'Too short' }
-  if (getSkipDrumKit() && isDrumKit(title, c.album, c.genre?.[0])) return { error: 'Filtered drumkit' }
+  if (getSkipDrumKit() && isDrumKit(title, c.album, c.genres?.[0])) return { error: 'Filtered drumkit' }
   
   let artwork = await extractArtwork(meta, trackId)
   
@@ -2296,7 +2296,7 @@ async function indexSingleFile(filePath, opts = {}) {
       artwork = artPath
     } catch {}
   }
-  let genre = c.genre?.[0] || null
+  let genre = c.genres?.[0] || null
   
   if (!artwork || !genre) {
     const external = await fetchExternalMetadata(title, artist, trackId)
@@ -2311,7 +2311,7 @@ async function indexSingleFile(filePath, opts = {}) {
     }
   }
 
-  const replaygain = c.replaygain_track_gain || null
+  const replaygain = c.replayGainTrackGain || null
   const audioQuality = quality.qualityFields(meta)
   audioQuality.atmos_verified = await quality.probeAtmosFile(filePath, { codec: audioQuality.codec })
   const album = requestedAlbum || c.album?.trim() || 'Unknown Album'
@@ -2353,8 +2353,8 @@ async function indexSingleFile(filePath, opts = {}) {
       title,
       artist,
       album,
-      album_artist: c.albumartist?.trim() || null,
-      track_num: c.track?.no || null,
+      album_artist: c.albumArtist?.trim() || null,
+      track_num: c.trackNumber || null,
       year: c.year || null,
       genre,
       duration,

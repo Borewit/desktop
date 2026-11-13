@@ -28,41 +28,23 @@ async function normalizeArtwork(imageData) {
 }
 
 /** Replace only the front-cover image, preserving other embedded picture types. */
-function writeEmbeddedArtwork(filePath, jpegBytes) {
+async function writeEmbeddedArtwork(filePath, jpegBytes) {
   if (!filePath || !path.isAbsolute(filePath) || !fs.existsSync(filePath)) throw new Error('Audio file not found')
-  const T = require('node-taglib-sharp')
-  let file
   try {
-    file = T.File.createFromPath(filePath)
-    // An MP3 without tags has no generic writable tag, so explicitly create
-    // ID3v2 before writing its APIC/front-cover frame.
-    const tag = /\.mp3$/i.test(filePath) ? file.getTag(T.TagTypes.Id3v2, true) : file.tag
-    if (!tag) throw new Error('This audio format does not support embedded artwork')
-    const current = Array.isArray(tag.pictures) ? tag.pictures : []
-    const cover = T.Picture.fromFullData(
-      T.ByteVector.fromByteArray(Buffer.from(jpegBytes)),
-      T.PictureType.FrontCover,
-      'image/jpeg',
-      ''
-    )
-    cover.filename = 'cover.jpg'
-    cover.description = ''
-    tag.pictures = [
-      ...current.filter(picture => picture && picture.type !== T.PictureType.FrontCover),
-      cover,
-    ]
-    const stored = Array.isArray(tag.pictures) ? tag.pictures : []
-    if (!stored.some(picture => picture && picture.type === T.PictureType.FrontCover)) {
-      throw new Error('This audio format does not support embedded artwork')
+    const tagWriter = require('./tagWriter')
+    const meta = await tagWriter.parse(filePath)
+    const cover = {
+      format: 'image/jpeg',
+      type: 'Cover (front)',
+      description: '',
+      data: Buffer.from(jpegBytes),
     }
-    file.save()
+    await tagWriter.write(filePath, { picture: tagWriter.replaceFrontPicture(meta, cover) })
   } catch (error) {
     const busy = /EBUSY|EPERM|EACCES/i.test(String(error?.code || error?.message || ''))
     throw new Error(busy
       ? 'The audio file is in use or read-only'
       : `Could not embed artwork in the audio file: ${error?.message || String(error)}`)
-  } finally {
-    try { file?.dispose() } catch {}
   }
 }
 

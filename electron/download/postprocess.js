@@ -262,7 +262,7 @@ function knownTagsOf(value) {
  */
 async function finishFile(filePath, { db, settings = {}, url, meta = null, kind = 'single', outputDir = null, known = null, recoverArtwork = false }) {
   const out = { filePath, lyrics: null, lyricsSource: null, cover: false }
-  const info = readInfo(filePath)
+  const info = await readInfo(filePath)
   if (!info) return out
   if (known) return finishKnownFile(filePath, info, { db, settings, known, outputDir, out, recoverArtwork })
   const clean = settings.clean_download_metadata !== '0'

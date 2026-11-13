@@ -128,7 +128,7 @@ function createCastMedia({
       return await stageOnce(dest, async temp => {
         await fs.promises.copyFile(file, temp, fs.constants.COPYFILE_FICLONE)
         await fs.promises.chmod(temp, 0o600)
-        writeEmbeddedArtwork(temp, jpeg)
+        await writeEmbeddedArtwork(temp, jpeg)
       })
     } catch {
       // A failed cover fetch or tag cannot make a playable song unavailable.

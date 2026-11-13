@@ -80,7 +80,7 @@ async function repairLowQualityDownloads({ db, artworkDir, onProgress = () => {}
         const normalized = await sharp(best.bytes).rotate()
           .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
           .jpeg({ quality: 90 }).toBuffer()
-        writeEmbeddedArtwork(file, normalized)
+        await writeEmbeddedArtwork(file, normalized)
         const thumbnail = await writeCover(artworkDir, String(track.id), normalized, { overwrite: true })
         db.prepare('UPDATE tracks SET artwork_path = ?, last_modified = ? WHERE id = ?')
           .run(thumbnail, fs.statSync(file).mtimeMs, track.id)
