@@ -143,3 +143,63 @@ test('repeat all does not replay the last shuffled track at cycle boundary', () 
     assert.equal(store.getState().shuffleIndex, 1)
   }
 })
+
+test('playQueueIndex jumps in shuffle order without reshuffling or losing originalQueue', () => {
+  const queue = ['a', 'b', 'c', 'd'].map(id => track(id))
+  const shuffled = [queue[2], queue[0], queue[3], queue[1]]
+  const context = { type: 'playlist', id: 'pl-1' }
+  reset({
+    queue, originalQueue: [...queue], queueIndex: 2, currentTrack: queue[2],
+    shuffle: true, shuffleQueue: shuffled, shuffleIndex: 0,
+    playbackContext: context,
+  })
+
+  assert.equal(store.getState().playQueueIndex(2), true)
+
+  const state = store.getState()
+  assert.equal(state.currentTrack.id, 'd')
+  assert.equal(state.shuffleIndex, 2)
+  assert.equal(state.queueIndex, 3)
+  assert.deepEqual(state.shuffleQueue.map(t => t.id), ['c', 'a', 'd', 'b'])
+  assert.deepEqual(state.originalQueue.map(t => t.id), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(state.playbackContext, context)
+
+  store.getState().next()
+  assert.equal(store.getState().currentTrack.id, 'b')
+  assert.equal(store.getState().shuffleIndex, 3)
+
+  store.getState().disableShuffle()
+  assert.deepEqual(store.getState().queue.map(t => t.id), ['a', 'b', 'c', 'd'])
+  assert.equal(store.getState().queueIndex, 1)
+})
+
+test('playQueueIndex jumps cleanly when shuffle is off and rejects out-of-range indices', () => {
+  const queue = ['a', 'b', 'c'].map(id => track(id))
+  reset({ queue, queueIndex: 0, currentTrack: queue[0], shuffle: false })
+
+  assert.equal(store.getState().playQueueIndex(-1), false)
+  assert.equal(store.getState().playQueueIndex(3), false)
+  assert.equal(store.getState().playQueueIndex(2), true)
+  assert.equal(store.getState().currentTrack.id, 'c')
+  assert.equal(store.getState().queueIndex, 2)
+})
+
+test('clearUpcomingQueue keeps played and current tracks and drops upcoming tracks', () => {
+  const queue = ['a', 'b', 'c', 'd'].map(id => track(id))
+  reset({ queue, originalQueue: [...queue], queueIndex: 1, currentTrack: queue[1], shuffle: false })
+  store.getState().clearUpcomingQueue()
+  assert.deepEqual(store.getState().queue.map(t => t.id), ['a', 'b'])
+  assert.equal(store.getState().queueIndex, 1)
+
+  const shuffled = [queue[2], queue[0], queue[3], queue[1]]
+  reset({
+    queue, originalQueue: [...queue], queueIndex: 0, currentTrack: queue[0],
+    shuffle: true, shuffleQueue: shuffled, shuffleIndex: 1,
+  })
+  store.getState().clearUpcomingQueue()
+  const state = store.getState()
+  assert.deepEqual(state.shuffleQueue.map(t => t.id), ['c', 'a'])
+  assert.equal(state.shuffleIndex, 1)
+  assert.deepEqual(state.queue.map(t => t.id), ['a', 'c'])
+  assert.equal(state.queueIndex, 0)
+})

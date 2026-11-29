@@ -468,6 +468,81 @@ export const usePlayerStore = create((set, get) => ({
     }))
   },
 
+  // Jump to an existing slot in the active play order (shuffleQueue while
+  // shuffled, queue otherwise) without reshuffling or replacing originalQueue.
+  playQueueIndex: (index) => {
+    const state = get()
+    const shuffled = !!(state.shuffle && state.shuffleQueue.length > 0)
+    const list = shuffled ? state.shuffleQueue : state.queue
+    if (!Number.isInteger(index) || index < 0 || index >= list.length) return false
+    const target = sanitizeSingleTrack(list[index])
+    if (!target) return false
+    const nextHistory = [...state.playHistory, target.id]
+    if (shuffled) {
+      set(s => ({
+        shuffleIndex: index,
+        currentTrack: target,
+        queueIndex: s.queue.findIndex(t => t.id === target.id),
+        isPlaying: true,
+        playbackGeneration: (s.playbackGeneration || 0) + 1,
+        playHistory: nextHistory,
+        futureHistory: [],
+        ...sidePanelOnPlay(s),
+      }))
+    } else {
+      set(s => ({
+        queueIndex: index,
+        currentTrack: target,
+        isPlaying: true,
+        playbackGeneration: (s.playbackGeneration || 0) + 1,
+        playHistory: nextHistory,
+        futureHistory: [],
+        ...sidePanelOnPlay(s),
+      }))
+    }
+    return true
+  },
+
+  // Clear everything after the current slot while keeping the playing track
+  // and previously played entries intact across shuffle and canonical orders.
+  clearUpcomingQueue: () => {
+    const state = get()
+    const shuffled = !!(state.shuffle && state.shuffleQueue.length > 0)
+    if (shuffled) {
+      const kept = state.shuffleIndex >= 0
+        ? state.shuffleQueue.slice(0, state.shuffleIndex + 1)
+        : (state.currentTrack ? [state.currentTrack] : [])
+      const keptSet = new Set(kept)
+      const queue = state.queue.filter(track => keptSet.has(track))
+      const originalQueue = state.originalQueue.length
+        ? state.originalQueue.filter(track => keptSet.has(track))
+        : queue
+      const currentId = state.currentTrack?.id
+      set({
+        queue,
+        queueIndex: currentId ? queue.findIndex(track => track.id === currentId) : -1,
+        originalQueue,
+        shuffleQueue: kept,
+        shuffleIndex: kept.length ? kept.length - 1 : -1,
+        playNextIds: [],
+        queueResetRevision: (state.queueResetRevision || 0) + 1,
+      })
+      return
+    }
+    const kept = state.queueIndex >= 0
+      ? state.queue.slice(0, state.queueIndex + 1)
+      : (state.currentTrack ? [state.currentTrack] : [])
+    set({
+      queue: kept,
+      queueIndex: kept.length ? kept.length - 1 : -1,
+      originalQueue: kept,
+      shuffleQueue: [],
+      shuffleIndex: -1,
+      playNextIds: [],
+      queueResetRevision: (state.queueResetRevision || 0) + 1,
+    })
+  },
+
   togglePlay: () => {
     if (outputRoute) { set(s => ({ isPlaying: !s.isPlaying })); return }
     const { audioRef, cfAudioRef, activeAudioElement, isPlaying } = get()

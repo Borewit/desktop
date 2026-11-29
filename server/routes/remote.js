@@ -2,7 +2,12 @@ const express = require('express')
 const { getDB } = require('../../electron/ipc/db')
 const { getRemoteState, sendRemoteCommand, getRemoteConnectionInfo } = require('../../electron/ipc/remote')
 const { smartTracks, playlistRules } = require('../../electron/playlists/smart')
-const { findTrackRows, validateTrackLookupIds } = require('../remoteTrackLookup')
+const {
+  findTrackRows,
+  validateTrackLookupIds,
+  validateTrackMatchDescriptors,
+  matchTrackDescriptors,
+} = require('../remoteTrackLookup')
 
 const router = express.Router()
 
@@ -484,6 +489,15 @@ router.post('/library/tracks/lookup', (req, res) => {
   if (error) return res.status(400).json({ error })
   const rows = findTrackRows(getDB(), ids)
   return res.set('Cache-Control', 'private, no-store').json({ items: compactTracks(rows) })
+})
+
+router.post('/library/tracks/match', (req, res) => {
+  if (!pairedUser(req, res)) return
+  const tracks = req.body?.tracks
+  const error = validateTrackMatchDescriptors(tracks)
+  if (error) return res.status(400).json({ error })
+  const trackIds = matchTrackDescriptors(getDB(), tracks)
+  return res.set('Cache-Control', 'private, no-store').json({ trackIds })
 })
 
 router.get('/library/albums', (req, res) => {

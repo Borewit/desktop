@@ -21,9 +21,10 @@ const database = {
   },
 }
 
+let activeDatabase = database
 const db = require('../electron/ipc/db')
 const originalGetDB = db.getDB
-db.getDB = () => database
+db.getDB = () => activeDatabase
 const router = require('../server/routes/remote')
 db.getDB = originalGetDB
 const lookup = router.stack.find(layer => layer.route?.path === '/library/tracks/lookup')
@@ -76,4 +77,60 @@ test('exact-ID lookup rejects unpaired phones before querying', () => {
   assert.equal(res.statusCode, 403)
   assert.match(res.body.error, /Pair this phone/)
   assert.equal(queryCount, before)
+})
+
+const matchHandler = router.stack.find(layer => layer.route?.path === '/library/tracks/match')
+  .route.stack[0].handle
+
+test('batch track match resolves ordered playlist recordings and rejects ghosts and ambiguous takes', () => {
+  const hash = 'a'.repeat(64)
+  const libraryRows = [
+    { id: 'pc-1', title: 'First Song', artist: 'Artist A', album: 'Album One', album_artist: 'Artist A', duration: 200, file_path: '/music/1.flac', file_hash: hash, download_source: null },
+    { id: 'pc-2', title: 'Second Song (Remastered 2020)', artist: 'Beyoncé', album: 'Album Two', album_artist: 'Beyoncé', duration: 181, file_path: '/music/2.flac', file_hash: null, download_source: null },
+    { id: 'pc-2-mobile', title: 'Second Song', artist: 'Beyonce', album: 'Album Two', album_artist: 'Beyonce', duration: 180, file_path: '/music/mobile/2.flac', file_hash: null, download_source: 'mobile' },
+    { id: 'pc-ambig-1', title: 'Duplicate', artist: 'Artist C', album: 'Album C', album_artist: 'Artist C', duration: 150, file_path: '/music/c1.flac', file_hash: null, download_source: null },
+    { id: 'pc-ambig-2', title: 'Duplicate', artist: 'Artist C', album: 'Album C', album_artist: 'Artist C', duration: 151, file_path: '/music/c2.flac', file_hash: null, download_source: null },
+    { id: 'pc-ghost', title: 'Ghost Only', artist: 'Artist D', album: 'Album D', album_artist: 'Artist D', duration: 190, file_path: 'ghost://link/abc', file_hash: null, download_source: null },
+  ]
+  const prevDatabase = activeDatabase
+  activeDatabase = {
+    prepare(sql) {
+      assert.match(sql, /file_path NOT LIKE 'ghost:\/\/%'/)
+      return {
+        all: () => libraryRows.filter(row => !row.file_path.startsWith('ghost://')),
+      }
+    },
+  }
+  try {
+    const res = response()
+    matchHandler({
+      linkDevice: { id: 'phone', user_id: 'guest' },
+      body: {
+        tracks: [
+          { title: 'Renamed Local', artist: 'Wrong', duration: 200, file_hash: hash },
+          { title: 'Second Song', artist: 'Beyonce', album: 'Album Two', duration: 180 },
+          { title: 'Duplicate', artist: 'Artist C', album: 'Album C', duration: 150 },
+          { title: 'Ghost Only', artist: 'Artist D', album: 'Album D', duration: 190 },
+          { title: 'Not On PC', artist: 'Artist Z', album: 'Album Z', duration: 210 },
+        ],
+      },
+    }, res)
+    assert.equal(res.statusCode, 200)
+    assert.equal(res.headers['Cache-Control'], 'private, no-store')
+    assert.deepEqual(res.body.trackIds, ['pc-1', 'pc-2', null, null, null])
+  } finally {
+    activeDatabase = prevDatabase
+  }
+})
+
+test('batch track match validates payload bounds and pairing', () => {
+  const unpaired = response()
+  matchHandler({ body: { tracks: [{ title: 'A', artist: 'B', duration: 10 }] }, linkDevice: null }, unpaired)
+  assert.equal(unpaired.statusCode, 403)
+
+  for (const tracks of [null, [], Array(501).fill({ title: 'A' }), ['bad']]) {
+    const res = response()
+    matchHandler({ body: { tracks }, linkDevice: { id: 'phone', user_id: 'guest' } }, res)
+    assert.equal(res.statusCode, 400)
+  }
 })

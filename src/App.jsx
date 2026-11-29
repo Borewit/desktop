@@ -80,7 +80,7 @@ import StreamLoadingToast from './components/StreamLoadingToast'
 import { loadingSession, withPreparationProgress, streamLoadKey } from './streamStartupProgress.mjs'
 import ReleaseRefreshBanner from './components/ReleaseRefreshBanner'
 import { PageReadyContext, PageShownContext, PAGE_READY_TIMEOUT_MS } from './pageCache'
-import { audioSrcFor, isAddonProvider, providerLabel, streamRef } from './onlineTracks'
+import { audioSrcFor, isAddonProvider, isPlayable, providerLabel, streamRef } from './onlineTracks'
 import { beginAtmosOutputRelease, awaitAtmosOutputRelease } from './audio/atmosHandoff.mjs'
 import { openAddonVerification } from './audio/addonVerification.mjs'
 import { addonPlaybackOutputKey } from './audio/addonPlaybackOutputKey.mjs'
@@ -1771,14 +1771,15 @@ export default function App() {
     const publish = () => {
       const state = usePlayerStore.getState()
       const now = Date.now()
-      const queue = state.shuffle && state.shuffleQueue?.length ? state.shuffleQueue : state.queue
+      const shuffled = !!(state.shuffle && state.shuffleQueue?.length)
+      const queue = shuffled ? state.shuffleQueue : state.queue
       if(queue!==previousQueue){previousQueue=queue;compactQueue=(queue||[]).map(compact);queueRevision++}
       const payload = {
         userId: userRef.current?.id || 'guest', isPlaying: state.isPlaying,
         progress: state.progress || 0, positionAt: now, duration: state.duration || 0,
         volume: state.volume ?? 0.8, repeat: state.repeat || 'none', shuffle: !!state.shuffle,
         currentTrack: compact(state.currentTrack), queue: compactQueue,
-        currentIndex: state.shuffle ? state.shuffleIndex : state.queueIndex,
+        currentIndex: shuffled ? state.shuffleIndex : state.queueIndex,
       }
       const signature = JSON.stringify({ ...payload, progress: undefined, positionAt: undefined, queue: undefined, queueRevision })
       const expected = previousProgress + (state.isPlaying ? (now - previousAt) / 1000 : 0)
@@ -1801,28 +1802,43 @@ export default function App() {
       const state = usePlayerStore.getState()
       if (['playLibraryTrack', 'playNextTracks', 'queueTracks'].includes(action)) {
         const value = command?.value && typeof command.value === 'object' ? command.value : {}
-        const targetId = String(value.trackId || '')
+        const targetId = String(value.trackId || '').trim()
         const requestedIds = Array.isArray(value.trackIds) ? value.trackIds : []
-        const ids = [...new Set([...requestedIds, targetId].map(id => String(id || '').trim()).filter(Boolean))].slice(0, 5000)
-        if (!ids.length) return { error: t('No library tracks were selected') }
+        const rawIds = requestedIds.map(id => String(id || '').trim()).filter(Boolean)
+        if (targetId && (!rawIds.length || (action === 'playLibraryTrack' && !rawIds.includes(targetId)))) {
+          rawIds.unshift(targetId)
+        }
+        const boundedIds = rawIds.slice(0, 5000)
+        const uniqueIds = [...new Set(boundedIds)]
+        if (!uniqueIds.length) return { error: t('No library tracks were selected') }
         const tracks = []
         // Keep each SQL IN-list under the parameter limit used by SQLite
         // builds that ship with older Linux distributions.
-        for (let offset = 0; offset < ids.length; offset += 400) {
-          const loaded = await api.getTracks({ ids: ids.slice(offset, offset + 400), includeGhosts: '1', limit: 400 })
+        for (let offset = 0; offset < uniqueIds.length; offset += 400) {
+          const loaded = await api.getTracks({ ids: uniqueIds.slice(offset, offset + 400), includeGhosts: '1', limit: 400 })
           const batch = Array.isArray(loaded) ? loaded : Array.isArray(loaded?.items) ? loaded.items : []
           tracks.push(...batch)
         }
         const byId = new Map(tracks.filter(track => track?.id).map(track => [String(track.id), track]))
-        const ordered = ids.map(id => byId.get(id)).filter(Boolean)
+        const orderedEntries = boundedIds.map((id, idx) => ({ id, idx, track: byId.get(id) })).filter(entry => entry.track)
         if (action === 'playLibraryTrack' && !byId.has(targetId)) {
           return { error: t('The selected track is no longer available in the library') }
         }
-        if (!ordered.length) return { error: t('No playable tracks were found') }
+        if (!orderedEntries.length) return { error: t('No playable tracks were found') }
+        const ordered = orderedEntries.map(entry => entry.track)
         if (action === 'playLibraryTrack') {
-          const selected = byId.get(targetId)
-          state.playTrack(selected, ordered)
-          return { ok: true, trackId: selected.id }
+          const playableEntries = orderedEntries.filter(entry => isPlayable(entry.track))
+          if (!playableEntries.length) return { error: t('No playable tracks were found') }
+          const requestedIndex = Number.isInteger(value.trackIndex) ? value.trackIndex : -1
+          const matchedIndex = requestedIndex >= 0
+            ? playableEntries.findIndex(entry => entry.idx === requestedIndex && entry.id === targetId)
+            : -1
+          const startIndex = matchedIndex >= 0
+            ? matchedIndex
+            : playableEntries.findIndex(entry => entry.id === targetId)
+          if (startIndex < 0) return { error: t('The selected track is no longer available in the library') }
+          state.playQueue(playableEntries.map(entry => entry.track), startIndex)
+          return { ok: true, trackId: playableEntries[startIndex].track.id }
         }
         if (action === 'playNextTracks') {
           for (const track of [...ordered].reverse()) state.playNext(track)
@@ -1831,8 +1847,8 @@ export default function App() {
         for (const track of ordered) state.addToQueue(track)
         return { ok: true, count: ordered.length }
       }
-      if (action === 'playQueueIndex') { const list=state.shuffle&&state.shuffleQueue.length?state.shuffleQueue:state.queue; const index=Number(command.value);if(!Number.isInteger(index)||!list[index])return {error:'Queue entry is unavailable'};state.playQueue(list,index);return {ok:true} }
-      if (action === 'clearQueue') { const queue=state.currentTrack?[state.currentTrack]:[];usePlayerStore.setState({queue,queueIndex:queue.length?0:-1,originalQueue:queue,shuffleQueue:state.shuffle?queue:[],shuffleIndex:queue.length?0:-1,queueResetRevision:(state.queueResetRevision||0)+1});return {ok:true} }
+      if (action === 'playQueueIndex') { const index=Number(command.value);if(!state.playQueueIndex(index))return {error:'Queue entry is unavailable'};return {ok:true} }
+      if (action === 'clearQueue') { state.clearUpcomingQueue(); return {ok:true} }
       if (action === 'queueFromMetadata') {
         const wanted=command.value?.track;if(!wanted)return {error:'No track was supplied'};
         const result=await api.getTracks({limit:100000,includeGhosts:'1'});const rows=(Array.isArray(result)?result:result?.items||[]).filter(track=>!String(track.file_path||'').startsWith('ghost://'));
