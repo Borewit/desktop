@@ -87,9 +87,9 @@ test('every song row and compact player use the list option; fullscreen has its 
 
 test('fullscreen header eye button shows and hides artwork details as one group', () => {
   const fullscreen = readFileSync(new URL('../src/components/FullscreenPlayer.jsx', import.meta.url), 'utf8')
-  assert.match(fullscreen, /const \[trackDetailsVisible, setTrackDetailsVisible\] = useState\(true\)/)
+  assert.match(fullscreen, /const \[trackDetailsVisible, setTrackDetailsVisible\] = useState\(\(\) => loadFullscreenTrackDetailsVisible\(\)\)/)
   assert.match(fullscreen, /data-fullscreen-details-toggle/)
-  assert.match(fullscreen, /onClick=\{\(\) => setTrackDetailsVisible\(visible => !visible\)\}/)
+  assert.match(fullscreen, /onClick=\{toggleTrackDetails\}/)
   assert.match(fullscreen, /trackDetailsVisible \? <EyeOff size=\{15\} \/> : <Eye size=\{15\} \/>/)
   assert.ok(fullscreen.indexOf('data-fullscreen-details-toggle') < fullscreen.indexOf('onClick={toggleScreen}'),
     'eye toggle must be adjacent to the monitor fullscreen button in the same header action group')

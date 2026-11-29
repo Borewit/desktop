@@ -1,7 +1,7 @@
 import { useTranslation } from '../i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { X, Play, Pause, SkipBack, SkipForward, Heart, Shuffle, Repeat, Repeat1, Mic2, ListMusic, ListPlus, Search, Maximize2, Expand, Minimize, Volume2, Film, Clapperboard, Gamepad2, Eye, EyeOff, Image as ImageIcon } from 'lucide-react'
+import { X, Play, Pause, SkipBack, SkipForward, Heart, Shuffle, Repeat, Repeat1, Mic2, ListMusic, ListPlus, Search, Maximize2, Expand, Minimize, Volume2, Film, Clapperboard, Gamepad2, Eye, EyeOff, Captions, CaptionsOff, Image as ImageIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { announceLyricsChanged } from '../lyricLine'
 import { showToast } from './Toaster'
@@ -31,6 +31,13 @@ import { usePerformanceMode } from '../performanceMode'
 import { isSuspect, tierOf, qualityTagLabel } from '../quality'
 import { isWindowHidden, onWindowVisibility } from '../windowVisibility'
 import { computeFullscreenLyricsExpansion } from '../fullscreenLyricsLayout.mjs'
+import {
+  loadFullscreenAutoShowLyrics,
+  loadFullscreenTrackDetailsVisible,
+  saveFullscreenAutoShowLyrics,
+  saveFullscreenTrackDetailsVisible,
+  shouldAutoOpenFullscreenLyrics,
+} from '../fullscreenPrefs'
 
 // The cover's size (square), and the lyrics/queue panel's width beside it.
 const COVER_SIZE = 'min(60rem, 78vh, calc(100vw - 8rem), calc(110vh - 25rem))'
@@ -332,8 +339,24 @@ export default function FullscreenPlayer() {
   const clipName = clipNow && (clipNow.tall || clipNow.source === 'spotify') ? 'Canvas' : 'Moving Cover'
   const [showSearch, setShowSearch] = useState(false)
   // The artwork details have one explicit visibility control, independent
-  // of the mouse-idle chrome. Preserve the choice across songs and modes.
-  const [trackDetailsVisible, setTrackDetailsVisible] = useState(true)
+  // of the mouse-idle chrome. Remember the choice across fullscreen sessions
+  // and app restarts.
+  const [trackDetailsVisible, setTrackDetailsVisible] = useState(() => loadFullscreenTrackDetailsVisible())
+  const toggleTrackDetails = () => {
+    const next = !trackDetailsVisible
+    setTrackDetailsVisible(next)
+    saveFullscreenTrackDetailsVisible(next)
+  }
+  // Remember whether entering fullscreen automatically opens the lyrics side
+  // panel when lyrics exist; turning it off keeps fullscreen uninterrupted
+  // while still letting the user open Lyrics manually.
+  const [autoShowLyrics, setAutoShowLyrics] = useState(() => loadFullscreenAutoShowLyrics())
+  const toggleAutoShowLyrics = () => {
+    const next = !autoShowLyrics
+    setAutoShowLyrics(next)
+    saveFullscreenAutoShowLyrics(next)
+    if (!next) setFullscreenPanel(panel => (panel === 'lyrics' ? 'none' : panel))
+  }
   const [refreshKey, setRefreshKey] = useState(0)
   // Which side panel is open, driven purely by the two buttons below -- not
   // by whether the current track actually has lyrics. It used to require
@@ -631,7 +654,7 @@ export default function FullscreenPlayer() {
   useLayoutEffect(() => {
     const opened = showFullscreen && !wasShowingRef.current
     wasShowingRef.current = showFullscreen
-    if (!opened || !currentTrack || turntableMode) return undefined
+    if (!shouldAutoOpenFullscreenLyrics({ opened, hasTrack: Boolean(currentTrack), turntableMode, autoShowLyrics })) return undefined
     const track = currentTrack
     const showLyrics = () => setFullscreenPanel(panel => (panel === 'none' ? 'lyrics' : panel))
     const cached = peekLyrics(track.id)
@@ -646,7 +669,7 @@ export default function FullscreenPlayer() {
       if (usePlayerStore.getState().currentTrack?.id === track.id) showLyrics()
     }).catch(() => {})
     return () => { cancelled = true }
-  }, [showFullscreen, turntableMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showFullscreen, turntableMode, autoShowLyrics]) // eslint-disable-line react-hooks/exhaustive-deps
   // Switching to the scene never leaves an auto-opened lyrics/queue panel over
   // the artwork; panels may still be opened deliberately from its controls.
   useEffect(() => {
@@ -941,7 +964,15 @@ export default function FullscreenPlayer() {
                 className="w-9 h-9 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-sm disabled:opacity-30">
                 <Gamepad2 size={16} />
               </button>
-              <button type="button" onClick={() => setTrackDetailsVisible(visible => !visible)}
+              <button type="button" onClick={toggleAutoShowLyrics}
+                title={autoShowLyrics ? t('Turn off auto-show lyrics') : t('Turn on auto-show lyrics')}
+                aria-label={autoShowLyrics ? t('Turn off auto-show lyrics') : t('Turn on auto-show lyrics')}
+                aria-pressed={autoShowLyrics}
+                data-fullscreen-auto-lyrics-toggle=""
+                className={`w-9 h-9 flex items-center justify-center rounded-full backdrop-blur-sm transition-colors ${autoShowLyrics ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-white/[0.06] hover:bg-white/15 text-white/55 hover:text-white'}`}>
+                {autoShowLyrics ? <Captions size={15} /> : <CaptionsOff size={15} />}
+              </button>
+              <button type="button" onClick={toggleTrackDetails}
                 title={trackDetailsVisible ? t('Hide track details') : t('Show track details')}
                 aria-label={trackDetailsVisible ? t('Hide track details') : t('Show track details')}
                 aria-pressed={!trackDetailsVisible}

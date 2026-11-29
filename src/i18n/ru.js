@@ -2051,6 +2051,8 @@ export const RU_TRANSLATIONS = {
   "Couldn't find this song's album": "Не удалось найти альбом этого трека",
   "Hide track details": "Скрыть сведения о треке",
   "Show track details": "Показать сведения о треке",
+  "Turn off auto-show lyrics": "Отключить автопоказ текста песни",
+  "Turn on auto-show lyrics": "Включить автопоказ текста песни",
   "Nothing playing": "Ничего не воспроизводится",
   "Move the folder \"{name}\" and all its contents to the Trash? Its tracks will also be removed from Lokal.": "Переместить папку «{name}» и всё её содержимое в Корзину? Её треки также будут удалены из Lokal.",
   "Move {n} selected folders and all their contents to the Trash? Their tracks will also be removed from Lokal.": "Переместить выбранные папки ({n}) и всё их содержимое в Корзину? Их треки также будут удалены из Lokal.",
