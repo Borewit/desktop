@@ -23,19 +23,32 @@ function hashRows(db, where, args) {
   } catch { return [] }
 }
 
+const STAT_CONCURRENCY = 64
+
+async function mapConcurrent(items, concurrency, worker) {
+  let cursor = 0
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++]
+      if (await worker(item) === false) break
+    }
+  }))
+}
+
 async function resolvePhoneFiles(db, fingerprints, { check = () => {} } = {}) {
   const sizes = new Set(fingerprints.map(item => item.size))
   const bySize = new Map()
-  for (const row of db.prepare("SELECT id,file_path FROM tracks WHERE file_path NOT LIKE 'ghost://%'").iterate()) {
+  const rows = db.prepare("SELECT id,file_path FROM tracks WHERE file_path NOT LIKE 'ghost://%'").all()
+  await mapConcurrent(rows, STAT_CONCURRENCY, async row => {
     check()
     try {
       const stat = await fs.promises.stat(row.file_path)
-      if (!stat.isFile() || !sizes.has(stat.size)) continue
+      if (!stat.isFile() || !sizes.has(stat.size)) return
       const group = bySize.get(stat.size) || []
       group.push({ ...row, stat })
       bySize.set(stat.size, group)
     } catch { /* An unavailable original isn't a copy. */ }
-  }
+  })
   const digests = new Map(), matches = []
   for (let index = 0; index < fingerprints.length; index++) {
     check()
@@ -75,14 +88,15 @@ async function resolvePhoneFiles(db, fingerprints, { check = () => {} } = {}) {
 async function candidateOriginalSizes(db, sizes, { check = () => {} } = {}) {
   const wanted = new Set(sizes), found = new Set()
   if (!wanted.size) return []
-  for (const row of db.prepare("SELECT file_path FROM tracks WHERE file_path NOT LIKE 'ghost://%'").iterate()) {
+  const rows = db.prepare("SELECT file_path FROM tracks WHERE file_path NOT LIKE 'ghost://%'").all()
+  await mapConcurrent(rows, STAT_CONCURRENCY, async row => {
+    if (found.size === wanted.size) return false
     check()
     try {
       const stat = await fs.promises.stat(row.file_path)
       if (stat.isFile() && wanted.has(stat.size)) found.add(stat.size)
     } catch { /* Unavailable originals aren't candidates. */ }
-    if (found.size === wanted.size) break
-  }
+  })
   if (found.size < wanted.size) {
     for (const entry of hashRows(db, 'bytes IN (' + [...wanted].map(() => '?').join(',') + ')', [...wanted])) {
       check()

@@ -17,10 +17,12 @@ const deviceName = value => typeof value === 'string' ? Array.from(value.replace
 const hash = token => createHash('sha256').update(String(token)).digest('hex')
 const safeEqual = (a, b) => { const aa = Buffer.from(String(a)), bb = Buffer.from(String(b)); return aa.length === bb.length && timingSafeEqual(aa, bb) }
 
+const linkNormalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+
 class LinkStore {
   constructor(db, { now = Date.now } = {}) {
     this.db = db
-    db.function('link_normalize', value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim())
+    db.function('link_normalize', linkNormalize)
     this.now = now
     this.clock = ''
     this.pairing = null
@@ -156,6 +158,127 @@ class LinkStore {
   hasTrackTombstone(userId, item) {
     const keys = [...new Set([item?.track_key, trackKey(item || {}), item?.track ? trackKey(item.track) : ''].map(key => text(key, 1500)).filter(Boolean))]
     return keys.some(key => this.db.prepare("SELECT 1 FROM link_tombstones WHERE user_id=? AND entity='track' AND entity_id=?").get(userId, key))
+  }
+  loadTrackTombstones(userId) {
+    const rows = this.db.prepare("SELECT entity_id FROM link_tombstones WHERE user_id=? AND entity='track'").all(userId)
+    return new Set(rows.map(row => row.entity_id))
+  }
+  hasTrackTombstoneInSet(tombstones, item) {
+    if (!tombstones || tombstones.size === 0) return false
+    const candidates = [item?.track_key, trackKey(item || {}), item?.track ? trackKey(item.track) : '']
+    for (const raw of candidates) {
+      const key = text(raw, 1500)
+      if (key && tombstones.has(key)) return true
+    }
+    return false
+  }
+  /**
+   * Builds a single-pass in-memory index over `tracks` and `link_track_aliases`
+   * so batch identity checks (`resolveTracks`, `catalog.push`) run in O(D + P)
+   * instead of O(D * P) full-table SQLite scans with JS UDF calls.
+   */
+  createTrackMatcher() {
+    const byFileHash = new Map()
+    const byTitleArtist = new Map()
+    const byTitleAlbumOwner = new Map()
+    const byAliasKey = new Map()
+    const allTracks = this.db.prepare('SELECT * FROM tracks').all()
+    for (const row of allTracks) {
+      if (row.file_hash && !byFileHash.has(row.file_hash)) {
+        byFileHash.set(row.file_hash, row)
+      }
+      const normTitle = linkNormalize(row.title)
+      const normArtist = linkNormalize(row.artist)
+      if (normTitle && normArtist) {
+        const taKey = `${normTitle}\0${normArtist}`
+        let bucket = byTitleArtist.get(taKey)
+        if (!bucket) { bucket = []; byTitleArtist.set(taKey, bucket) }
+        bucket.push(row)
+      }
+      const isGhost = String(row.file_path || '').startsWith('ghost://')
+      if (!isGhost && normTitle && normArtist) {
+        const normAlbum = linkNormalize(row.album)
+        const ownerRaw = (row.album_artist && String(row.album_artist).length > 0) ? row.album_artist : row.artist
+        const normOwner = linkNormalize(ownerRaw)
+        if (normAlbum && normOwner) {
+          const taoKey = `${normTitle}\0${normAlbum}\0${normOwner}`
+          let bucket = byTitleAlbumOwner.get(taoKey)
+          if (!bucket) { bucket = []; byTitleAlbumOwner.set(taoKey, bucket) }
+          bucket.push(row)
+        }
+      }
+    }
+    for (const row of this.db.prepare('SELECT a.track_key AS _alias_key, t.* FROM link_track_aliases a JOIN tracks t ON t.id=a.track_id').all()) {
+      const aliasKey = row._alias_key
+      delete row._alias_key
+      if (!byAliasKey.has(aliasKey)) byAliasKey.set(aliasKey, row)
+    }
+    let keepComma = null
+    const creditsCache = new Map()
+    const credits = value => {
+      const str = String(value || '')
+      if (creditsCache.has(str)) return creditsCache.get(str)
+      if (!keepComma) keepComma = keepCommaSetFromDb(this.db)
+      const names = splitArtists(str, keepComma)
+        .map(name => name.toLowerCase().replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+      const encoded = names.length ? JSON.stringify([...new Set(names)].sort()) : ''
+      creditsCache.set(str, encoded)
+      return encoded
+    }
+    return {
+      matchTrack(fields) {
+        if (fields.file_hash) {
+          const row = byFileHash.get(text(fields.file_hash))
+          if (row) return row
+        }
+        const key = text(fields.track_key, 1500), parts = key.split('|'), duration = Number(parts.pop())
+        const title = parts.pop(), artist = parts.join('|')
+        const alias = byAliasKey.get(key) || null
+        if (!title || !artist || !Number.isFinite(duration)) return null
+        let exact = null
+        let exactGhost = 2
+        let exactDiff = Infinity
+        const candidates = byTitleArtist.get(`${title}\0${artist}`)
+        if (candidates) {
+          for (const row of candidates) {
+            const diff = Math.abs((Number(row.duration) || 0) - duration)
+            if (diff > 2) continue
+            const ghost = String(row.file_path || '').startsWith('ghost://') ? 1 : 0
+            if (ghost < exactGhost || (ghost === exactGhost && diff < exactDiff)) {
+              exact = row
+              exactGhost = ghost
+              exactDiff = diff
+            }
+          }
+        }
+        if (exact && !String(exact.file_path || '').startsWith('ghost://')) return exact
+        const metadata = fields.track && typeof fields.track === 'object' ? fields.track : fields
+        const owner = text(metadata.album_artist || metadata.albumArtist, 500)
+        const album = text(metadata.album, 500)
+        if (owner && album && title) {
+          const sourceCredits = credits(artist)
+          const metadataCredits = credits(metadata.artist)
+          if (sourceCredits && (!metadataCredits || metadataCredits === sourceCredits)) {
+            const ownerCandidates = byTitleAlbumOwner.get(`${title}\0${album.toLowerCase()}\0${owner.toLowerCase()}`)
+            if (ownerCandidates) {
+              let matched = null
+              let matchCount = 0
+              for (const row of ownerCandidates) {
+                if (Math.abs((Number(row.duration) || 0) - duration) > 2) continue
+                if (credits(row.artist) === sourceCredits) {
+                  matched = row
+                  matchCount++
+                  if (matchCount > 1) break
+                }
+              }
+              if (matchCount === 1) return matched
+            }
+          }
+        }
+        return exact || alias || null
+      },
+    }
   }
   async flushPendingTrash() {
     const queued = this.pendingTrash.splice(0)

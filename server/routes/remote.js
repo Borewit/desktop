@@ -463,7 +463,7 @@ router.get('/library/tracks', (req, res) => {
   if (!pairedUser(req, res)) return
   const db = getDB()
   const q = queryText(req.query.q)
-  const { limit, offset } = pagination(req, 50, 250)
+  const { limit, offset } = pagination(req, 50, 1000)
   const uid = String(getRemoteState().userId || 'guest').slice(0, 200)
   const where = ["t.file_path NOT LIKE 'ghost://%'"]
   const params = []

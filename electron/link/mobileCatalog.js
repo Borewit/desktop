@@ -23,71 +23,107 @@ const albumsCompatible = (left, right) => {
   return !a || !b || a === b
 }
 
-function findDesktopRecordingMatch(db, fields) {
-  const cleaned = cleanTransferMetadata({ title: fields.title, artist: fields.artist })
-  const probe = {
-    title: cleaned.title || fields.title,
-    artist: cleaned.artist || fields.artist,
-    album: fields.album,
-    album_artist: fields.album_artist,
-    track_num: fields.track_num,
-    disc_num: fields.disc_num,
-    duration: fields.duration,
-  }
-  const wantedTitle = titleKey(probe.title)
-  const wantedArtist = artistKey(probe)
-  if (!wantedTitle || !wantedArtist) return null
-
-  const duration = Number(probe.duration) || 0
-  const candidates = duration > 0
-    ? db.prepare("SELECT * FROM tracks WHERE file_path NOT LIKE 'ghost://%' AND (COALESCE(duration,0)=0 OR ABS(duration-?)<=2)").all(duration)
-    : db.prepare("SELECT * FROM tracks WHERE file_path NOT LIKE 'ghost://%'").all()
-
+function createDesktopRecordingMatcher(db) {
   const commaSet = keepCommaSet()
-  const probeCredits = splitArtists(String(probe.artist || '').replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
-  const probeOwner = normText(probe.album_artist)
-
-  for (const row of candidates) {
-    if (sameRecording(probe, row, 2) && albumsCompatible(probe.album, row.album)) {
-      return row
+  const byTitleKey = new Map()
+  const rows = db.prepare("SELECT * FROM tracks WHERE file_path NOT LIKE 'ghost://%'").all()
+  for (const row of rows) {
+    const tKey = titleKey(row.title)
+    if (!tKey) continue
+    let bucket = byTitleKey.get(tKey)
+    if (!bucket) { bucket = []; byTitleKey.set(tKey, bucket) }
+    bucket.push({
+      row,
+      duration: Number(row.duration) || 0,
+      artistKey: artistKey(row),
+      albumNorm: normText(row.album),
+      ownerNorm: normText(row.album_artist),
+      ownerGeneric: isGenericOwner(row.album_artist),
+      credits: null,
+      featCredits: undefined,
+    })
+  }
+  const getCredits = entry => {
+    if (entry.credits === null) {
+      entry.credits = splitArtists(String(entry.row.artist || '').replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
     }
-    // Mirror mobile's creditedLeadArtist / album_artist matching:
-    // If one side exposes a collaborator/multi-credit and the other uses the album owner,
-    // match when the album owner is credited and title + duration + album agree.
-    if (titleKey(row.title) === wantedTitle && albumsCompatible(probe.album, row.album)) {
-      const rowOwner = normText(row.album_artist)
-      const rowCredits = splitArtists(String(row.artist || '').replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
-      const rowLead = artistKey(row)
-      if (!isGenericOwner(row.album_artist) && probeCredits.includes(rowOwner) && (rowLead === rowOwner || rowCredits.includes(rowOwner))) {
-        return row
-      }
-      if (!isGenericOwner(probe.album_artist) && rowCredits.includes(probeOwner) && (wantedArtist === probeOwner || probeCredits.includes(probeOwner))) {
-        return row
-      }
+    return entry.credits
+  }
+  const getFeatCredits = entry => {
+    if (entry.featCredits === undefined) {
+      const feat = String(entry.row.title || '').match(/\b(?:with|feat\.?|ft\.?|featuring)\s+([^)[\]]*)/i)?.[1]
+      entry.featCredits = feat
+        ? splitArtists(feat.replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
+        : null
     }
+    return entry.featCredits
   }
 
-  // Mirror mobile's matchesSplitCredit: e.g. "30 For 30 (with Kendrick Lamar)"
-  // on Desktop under album owner SZA vs "30 For 30" by Kendrick Lamar on phone.
-  const phoneAlbum = normText(probe.album)
-  if (phoneAlbum && duration > 0) {
-    for (const row of candidates) {
-      if (Math.abs((Number(row.duration) || 0) - duration) > 1) continue
-      if (normText(row.album) !== phoneAlbum) continue
-      if (isGenericOwner(row.album_artist)) continue
-      const rowOwner = normText(row.album_artist)
-      const rowLead = artistKey(row)
-      if (rowOwner !== rowLead || rowOwner === wantedArtist) continue
-      if (probe.track_num != null && row.track_num != null && probe.track_num !== row.track_num) continue
-      if (probe.disc_num != null && row.disc_num != null && probe.disc_num !== row.disc_num) continue
-      if (titleKey(row.title) !== wantedTitle) continue
-      const feat = String(row.title || '').match(/\b(?:with|feat\.?|ft\.?|featuring)\s+([^)[\]]*)/i)?.[1]
-      if (!feat) continue
-      const featCredits = splitArtists(feat.replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
-      if (featCredits.includes(wantedArtist)) return row
+  return function match(fields) {
+    const cleaned = cleanTransferMetadata({ title: fields.title, artist: fields.artist })
+    const probe = {
+      title: cleaned.title || fields.title,
+      artist: cleaned.artist || fields.artist,
+      album: fields.album,
+      album_artist: fields.album_artist,
+      track_num: fields.track_num,
+      disc_num: fields.disc_num,
+      duration: fields.duration,
     }
+    const wantedTitle = titleKey(probe.title)
+    const wantedArtist = artistKey(probe)
+    if (!wantedTitle || !wantedArtist) return null
+    const candidates = byTitleKey.get(wantedTitle)
+    if (!candidates || candidates.length === 0) return null
+
+    const duration = Number(probe.duration) || 0
+    const probeAlbumNorm = normText(probe.album)
+    const probeOwner = normText(probe.album_artist)
+    const probeOwnerGeneric = isGenericOwner(probe.album_artist)
+    let probeCredits = null
+    const getProbeCredits = () => {
+      if (probeCredits === null) {
+        probeCredits = splitArtists(String(probe.artist || '').replace(/;|\s\/\s/g, ', '), commaSet).map(normText).filter(Boolean)
+      }
+      return probeCredits
+    }
+
+    for (const entry of candidates) {
+      if (duration > 0 && entry.duration > 0 && Math.abs(entry.duration - duration) > 2) continue
+      const compatibleAlbum = !probeAlbumNorm || !entry.albumNorm || probeAlbumNorm === entry.albumNorm
+      if (!compatibleAlbum) continue
+      if (entry.artistKey === wantedArtist) {
+        return entry.row
+      }
+      // Mirror mobile's creditedLeadArtist / album_artist matching:
+      // If one side exposes a collaborator/multi-credit and the other uses the album owner,
+      // match when the album owner is credited and title + duration + album agree.
+      const rowCredits = getCredits(entry)
+      const pCredits = getProbeCredits()
+      if (!entry.ownerGeneric && pCredits.includes(entry.ownerNorm) && (entry.artistKey === entry.ownerNorm || rowCredits.includes(entry.ownerNorm))) {
+        return entry.row
+      }
+      if (!probeOwnerGeneric && rowCredits.includes(probeOwner) && (wantedArtist === probeOwner || pCredits.includes(probeOwner))) {
+        return entry.row
+      }
+    }
+
+    // Mirror mobile's matchesSplitCredit: e.g. "30 For 30 (with Kendrick Lamar)"
+    // on Desktop under album owner SZA vs "30 For 30" by Kendrick Lamar on phone.
+    if (probeAlbumNorm && duration > 0) {
+      for (const entry of candidates) {
+        if (Math.abs(entry.duration - duration) > 1) continue
+        if (entry.albumNorm !== probeAlbumNorm) continue
+        if (entry.ownerGeneric) continue
+        if (entry.ownerNorm !== entry.artistKey || entry.ownerNorm === wantedArtist) continue
+        if (probe.track_num != null && entry.row.track_num != null && probe.track_num !== entry.row.track_num) continue
+        if (probe.disc_num != null && entry.row.disc_num != null && probe.disc_num !== entry.row.disc_num) continue
+        const featCredits = getFeatCredits(entry)
+        if (featCredits && featCredits.includes(wantedArtist)) return entry.row
+      }
+    }
+    return null
   }
-  return null
 }
 
 function createMobileCatalog(db, store) {
@@ -120,6 +156,13 @@ function createMobileCatalog(db, store) {
       track_id=excluded.track_id,snapshot_id=excluded.snapshot_id,updated_at=excluded.updated_at
   `)
 
+  const selectPriorCatalog = db.prepare(`
+    SELECT t.* FROM link_mobile_catalog c
+    JOIN tracks t ON t.id = c.track_id
+    WHERE c.user_id = ? AND c.device_id = ? AND c.track_key = ?
+    LIMIT 1
+  `)
+
   function accept({ userId, deviceId, body }) {
     const snapshotId = text(body.snapshot_id, 80)
     const items = body.items
@@ -136,6 +179,10 @@ function createMobileCatalog(db, store) {
     const missingArtwork = []
     const seenMissingArt = new Set()
     const accepted = db.transaction(() => {
+      const trackMatcher = typeof store.createTrackMatcher === 'function'
+        ? store.createTrackMatcher()
+        : { matchTrack: fields => store.matchTrack(fields) }
+      const recordingMatcher = createDesktopRecordingMatcher(db)
       for (const raw of items) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid mobile catalogue entry')
         const title = text(raw.title, 1000), artist = text(raw.artist, 1000)
@@ -151,19 +198,14 @@ function createMobileCatalog(db, store) {
           duration, artwork_url: text(raw.artwork_url, 2000),
           track_key: trackKey({ title, artist, duration }),
         }
-        const priorCatalog = db.prepare(`
-          SELECT t.* FROM link_mobile_catalog c
-          JOIN tracks t ON t.id = c.track_id
-          WHERE c.user_id = ? AND c.device_id = ? AND c.track_key = ?
-          LIMIT 1
-        `).get(userId, deviceId, fields.track_key)
+        const priorCatalog = selectPriorCatalog.get(userId, deviceId, fields.track_key)
 
         // Always prefer a real desktop file when one exists (including files
         // scanned after an earlier mobile-only placeholder was created).
-        const storeMatch = store.matchTrack(fields)
+        const storeMatch = trackMatcher.matchTrack(fields)
         const desktopMatch = (storeMatch && !String(storeMatch.file_path || '').startsWith('ghost://'))
           ? storeMatch
-          : findDesktopRecordingMatch(db, fields)
+          : recordingMatcher(fields)
 
         let track = desktopMatch
         if (!track) {

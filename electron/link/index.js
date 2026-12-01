@@ -104,8 +104,43 @@ function createLink({ server, db, remote, enabled = () => true, advertiseDesktop
             if (body.action==='resolveTracks') {
               const tracks=body.value?.queue;
               if(!Array.isArray(tracks)||tracks.length>5000)throw new Error('Invalid track query');
-              const missing=[];
-              for(let index=0;index<tracks.length;index++){const track=store.matchTrack(tracks[index]);if((!track||track.file_path.startsWith('ghost://')||!require('fs').existsSync(track.file_path))&&!store.hasTrackTombstone(device.user_id,tracks[index]))missing.push(index)}
+              const fsPromises = require('fs').promises;
+              const matcher = store.createTrackMatcher();
+              const tombstones = store.loadTrackTombstones(device.user_id);
+              const matchedPaths = new Array(tracks.length).fill(null);
+              const uniquePaths = [];
+              const seenPaths = new Set();
+              for (let index = 0; index < tracks.length; index++) {
+                const track = matcher.matchTrack(tracks[index]);
+                if (track && track.file_path && !String(track.file_path).startsWith('ghost://')) {
+                  matchedPaths[index] = track.file_path;
+                  if (!seenPaths.has(track.file_path)) {
+                    seenPaths.add(track.file_path);
+                    uniquePaths.push(track.file_path);
+                  }
+                }
+              }
+              const existsByPath = new Map();
+              const concurrency = 64;
+              let cursor = 0;
+              await Promise.all(Array.from({ length: Math.min(concurrency, uniquePaths.length) }, async () => {
+                while (cursor < uniquePaths.length) {
+                  const filePath = uniquePaths[cursor++];
+                  try {
+                    await fsPromises.access(filePath);
+                    existsByPath.set(filePath, true);
+                  } catch {
+                    existsByPath.set(filePath, false);
+                  }
+                }
+              }));
+              const missing = [];
+              for (let index = 0; index < tracks.length; index++) {
+                const filePath = matchedPaths[index];
+                if ((!filePath || !existsByPath.get(filePath)) && !store.hasTrackTombstoneInSet(tombstones, tracks[index])) {
+                  missing.push(index);
+                }
+              }
               send(socket,'ack',{ok:true,missing},message.id);break;
             }
             const result=await remote.sendRemoteCommand({action:body.action,value:body.value,ts:Date.now()})
