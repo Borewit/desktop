@@ -132,7 +132,13 @@ function manager() {
       })
     },
     deleteMusicVideo: videoId => require('../online/musicVideoDownloads').deleteVideoFiles(getDB(), videoId),
-    emit: (snapshot) => broadcast('downloader:progress', snapshot),
+    emit: (snapshot) => {
+      broadcast('downloader:progress', snapshot)
+      try {
+        const { app, BrowserWindow } = require('electron')
+        require('../download/taskbarProgress').syncTaskbarDownloadProgress(getDownloadManager().list(), { app, BrowserWindow })
+      } catch {}
+    },
   }, 10)
 }
 

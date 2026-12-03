@@ -350,6 +350,14 @@ function closesToTray() {
   }
 }
 
+function allowsSleepDuringPlayback() {
+  try {
+    return getDB().prepare("SELECT value FROM settings WHERE key = 'allow_sleep_during_playback'").get()?.value === '1'
+  } catch {
+    return false
+  }
+}
+
 // Settings > About > "Close to Tray": the close button hides the window
 // (its taskbar icon goes too) and leaves this tray icon to bring it back.
 let tray = null
@@ -495,6 +503,8 @@ function createWindow() {
       // learns it's minimized through 'window:visibility' instead, to pause
       // what nobody sees.
       backgroundThrottling: false,
+      // Electron 45+: allow users to opt into letting the OS sleep during audio playback.
+      disableWakeLocks: allowsSleepDuringPlayback(),
     },
   })
   mainWindow.webContents.on('render-process-gone', (_, details) => {

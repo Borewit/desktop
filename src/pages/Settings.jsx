@@ -795,6 +795,7 @@ export default function Settings() {
   const setHardwareAcceleration = (on) => savePerfField('hardwareAcceleration', on)
   const setPerformanceMode = (on) => savePerfField('performanceMode', on)
   const perfRestartNeeded = !!perfSettings.running && perfSettings.running.hardwareAcceleration !== perfSettings.hardwareAcceleration
+  const [wakeLockRestartNeeded, setWakeLockRestartNeeded] = useState(false)
 
   useEffect(() => {
     let revision = 0
@@ -1489,6 +1490,26 @@ activeCategory === 'data' ? usersTried
               className={`px-4 py-1.5 rounded-lg text-xs font-display uppercase tracking-wider border transition-colors ${settings.close_to_tray === '1' ? 'bg-accent/20 border-accent/50 text-accent' : 'border-border text-muted hover:text-white'}`}>
               {settings.close_to_tray === '1' ? t('On') : t('Off')}
             </button>
+          </Row>
+          <Row label={t("Allow System Sleep During Playback")} desc={wakeLockRestartNeeded ? t('Restart Lokal to apply this change') : t("Let your computer sleep automatically even while audio is playing. Uses Electron 45's disableWakeLocks option.")}>
+            <div className="flex items-center gap-3">
+              {wakeLockRestartNeeded && (
+                <button
+                  onClick={() => api.relaunchApp()}
+                  className="flex items-center gap-2 px-4 py-1.5 bg-card border border-border rounded-lg text-xs text-muted hover:text-white hover:border-accent/30 transition-colors"
+                >
+                  <RefreshCcw size={12} /> Restart now
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  set('allow_sleep_during_playback', settings.allow_sleep_during_playback === '1' ? '0' : '1')
+                  setWakeLockRestartNeeded(true)
+                }}
+                className={`px-4 py-1.5 rounded-lg text-xs font-display uppercase tracking-wider border transition-colors ${settings.allow_sleep_during_playback === '1' ? 'bg-accent/20 border-accent/50 text-accent' : 'border-border text-muted hover:text-white'}`}>
+                {settings.allow_sleep_during_playback === '1' ? t('On') : t('Off')}
+              </button>
+            </div>
           </Row>
         </Section>
 
