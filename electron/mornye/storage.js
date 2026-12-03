@@ -78,6 +78,7 @@ class AddonStorage {
   /** Forgets the key and every saved login/setting file, so a new key is made on next use. */
   reset() {
     this.key = null
+    this.unlockPromise = null
     fs.rmSync(path.join(this.root, 'master-key.json'), { force: true })
     this.discardEncrypted()
   }
@@ -97,8 +98,67 @@ class AddonStorage {
     if (!process.versions.electron) return null
     try {
       const safeStorage = require('electron').safeStorage
+      if (typeof safeStorage?.isEncryptionAvailable !== 'function') return null
       return !safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === 'basic_text' ? null : safeStorage
     } catch { return null }
+  }
+  /** Async OS vault lookup (Electron 45+ preferred / Electron 46+ required). */
+  async vaultAsync() {
+    if (this.vaultProvider) return await this.vaultProvider()
+    if (!process.versions.electron) return null
+    try {
+      const safeStorage = require('electron').safeStorage
+      if (!safeStorage) return null
+      const available = typeof safeStorage.isAsyncEncryptionAvailable === 'function'
+        ? await safeStorage.isAsyncEncryptionAvailable()
+        : typeof safeStorage.isEncryptionAvailable === 'function'
+          ? safeStorage.isEncryptionAvailable()
+          : false
+      return !available || safeStorage.getSelectedStorageBackend?.() === 'basic_text' ? null : safeStorage
+    } catch { return null }
+  }
+  /** Loads or creates the master key using Electron's async safeStorage API so subsequent reads/writes stay synchronous. */
+  async unlock() {
+    if (this.key) return this.key
+    if (this.unlockPromise) return this.unlockPromise
+    this.unlockPromise = (async () => {
+      const file = path.join(this.root, 'master-key.json')
+      const mac = this.platform === 'darwin'
+      const safeStorage = await this.vaultAsync()
+      const encrypt = async text => typeof safeStorage.encryptStringAsync === 'function'
+        ? await safeStorage.encryptStringAsync(text)
+        : safeStorage.encryptString(text)
+      const decrypt = async bytes => typeof safeStorage.decryptStringAsync === 'function'
+        ? await safeStorage.decryptStringAsync(bytes)
+        : safeStorage.decryptString(bytes)
+      const keepLocally = key => atomicWrite(file, JSON.stringify({ kind: 'local', value: key.toString('base64') }))
+      if (fs.existsSync(file)) {
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (saved.kind === 'os') {
+          let key = null
+          if (safeStorage) { try { key = Buffer.from(await decrypt(Buffer.from(saved.value, 'base64')), 'base64') } catch {} }
+          if (key?.length === 32) {
+            this.key = key
+            if (mac) keepLocally(key)
+          } else if (mac) {
+            console.warn('[Mornye] The Keychain key for saved addon logins is unreadable; starting with a new key (logins must be entered again).')
+            try { fs.copyFileSync(file, path.join(this.root, 'master-key.os-backup.json')) } catch {}
+            this.discardEncrypted()
+            this.key = crypto.randomBytes(32)
+            keepLocally(this.key)
+          } else throw new Error(VAULT_UNAVAILABLE)
+        } else this.key = Buffer.from(saved.value, 'base64')
+      } else {
+        if (!mac && process.versions.electron && !safeStorage) throw new Error(VAULT_UNAVAILABLE)
+        this.key = crypto.randomBytes(32)
+        atomicWrite(file, JSON.stringify(safeStorage && !mac
+          ? { kind: 'os', value: (await encrypt(this.key.toString('base64'))).toString('base64') }
+          : { kind: 'local', value: this.key.toString('base64') }))
+      }
+      if (this.key.length !== 32) throw new Error('Invalid addon credential key')
+      return this.key
+    })()
+    try { return await this.unlockPromise } finally { this.unlockPromise = null }
   }
   masterKey() {
     if (this.key) return this.key

@@ -368,3 +368,23 @@ test('macOS keeps the addon key in a private file so updates cannot lock it away
   await fs.writeFile(path.join(root, 'master-key.json'), JSON.stringify({ kind: 'os', value: 'bG9zdA==' }))
   assert.throws(() => new AddonStorage(root, { platform: 'linux', vault: () => null }).masterKey(), /credential vault/)
 })
+
+test('unlock() uses async safeStorage methods (Electron 46+ compatible) and enables synchronous reads/writes', async t => {
+  const { AddonStorage } = require('../electron/mornye/storage')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lokal-async-vault-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const asyncVault = {
+    encryptStringAsync: async text => Buffer.from(`a:${text}`),
+    decryptStringAsync: async bytes => bytes.toString().slice(2),
+  }
+
+  const first = new AddonStorage(root, { platform: 'win32', vault: async () => asyncVault })
+  const key = await first.unlock()
+  assert.equal(key.length, 32)
+  assert.equal(JSON.parse(require('node:fs').readFileSync(path.join(root, 'master-key.json'), 'utf8')).kind, 'os')
+  first.write('abcdef0123', 'credentials', { token: 'async-ok' })
+
+  const restarted = new AddonStorage(root, { platform: 'win32', vault: async () => asyncVault })
+  assert.deepEqual(await restarted.unlock(), key)
+  assert.deepEqual(restarted.read('abcdef0123', 'credentials'), { token: 'async-ok' })
+})

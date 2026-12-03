@@ -1944,6 +1944,7 @@ function registerScannerHandlers(ipcMain) {
       }
 
       const db = getDB()
+      if (addonRecords.length) await require('../mornye/packages').service(db).storage.unlock()
       const restoreBackup = db.transaction(() => {
         const incoming = prepared.data.settings
         for (const [key, value] of Object.entries(current)) {

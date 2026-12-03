@@ -2,6 +2,7 @@ const { service } = require('./packages')
 
 async function dispatch(db, request = {}) {
   const packages = service(db), { action, key, id, url, values, input, token } = request
+  if (action !== 'credentials.reset') await packages.storage.unlock().catch(() => {})
   switch (action) {
     case 'credentials.reset': return packages.resetCredentials()
     case 'repositories': return packages.refreshDue()

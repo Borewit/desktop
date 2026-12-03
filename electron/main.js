@@ -697,12 +697,18 @@ app.whenReady().then(async () => {
   try { registerFlowHandlers(ipcMain) } catch (e) { console.error('registerFlowHandlers:', e.message) }
   try { registerCastHandlers(ipcMain, { getWindow: () => mainWindow, powerSaveBlocker }) } catch (e) { console.error('registerCastHandlers:', e.message) }
   try { registerStreamProtocol(protocol, net) } catch (e) { console.error('registerStreamProtocol:', e.message) }
+  // Pre-unlock the OS credential vault via Electron's async safeStorage API
+  // so subsequent synchronous addon storage reads never hit deprecated sync APIs.
+  try {
+    require('./mornye/packages').service(getDB()).storage.unlock().catch(() => {})
+  } catch {}
   // Mornye repositories are refreshed at every launch (in the background,
   // once the window has had time to open), so updates and new sources show
   // without visiting Settings first.
-  setTimeout(() => {
+  setTimeout(async () => {
     try {
       const packages = require('./mornye/packages').service(getDB())
+      await packages.storage.unlock().catch(() => {})
       // Only for people using Mornye sources: nothing is fetched otherwise.
       if (packages.list().length || packages.repos().length > 1) packages.refreshDue(0).catch(e => console.error('Mornye repository refresh:', e.message))
     } catch (e) { console.error('Mornye repository refresh:', e.message) }
