@@ -712,17 +712,20 @@ app.whenReady().then(async () => {
   try {
     require('./mornye/packages').service(getDB()).storage.unlock().catch(() => {})
   } catch {}
-  // Mornye repositories are refreshed at every launch (in the background,
-  // once the window has had time to open), so updates and new sources show
-  // without visiting Settings first.
-  setTimeout(async () => {
+  // Mornye repositories are refreshed and installed addons auto-updated at
+  // launch (once the window has had time to open) and every 6 hours while open.
+  const runMornyeRefresh = async (maxAgeMs) => {
     try {
       const packages = require('./mornye/packages').service(getDB())
       await packages.storage.unlock().catch(() => {})
       // Only for people using Mornye sources: nothing is fetched otherwise.
-      if (packages.list().length || packages.repos().length > 1) packages.refreshDue(0).catch(e => console.error('Mornye repository refresh:', e.message))
+      if (packages.list().length || packages.repos().length > 1) {
+        await packages.refreshDue(maxAgeMs, { autoUpdate: true })
+      }
     } catch (e) { console.error('Mornye repository refresh:', e.message) }
-  }, 8000).unref?.()
+  }
+  setTimeout(() => { runMornyeRefresh(0) }, 8000).unref?.()
+  setInterval(() => { runMornyeRefresh(6 * 60 * 60 * 1000) }, 6 * 60 * 60 * 1000).unref?.()
 
 
   ipcMain.on('app:setAccentIcon', (_, dataUrl) => {

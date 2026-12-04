@@ -43,7 +43,8 @@ function addonDownloadQuality(addon, settings = {}, { quality, allowAtmos = fals
     // string passed from the renderer. Keep Amazon's existing Atmos alias.
     const selected = options.find(q => q.id === quality) ||
       (/^amazon(?:-(?:new|web))?$/i.test(addon?.name || '') && /^DOLBY[_ -]?ATMOS$/i.test(quality)
-        ? options.find(q => /^ac-?4$/i.test(q.id)) : null)
+        ? (options.find(q => /^ac-?4$/i.test(q.id)) || options.find(q => /^eac3$/i.test(q.id)))
+        : null)
     if (!selected) throw new Error('The addon does not offer the requested quality')
     if (spatialQuality(addon, selected.id)) {
       if (purpose === 'playback') throw new Error('Configured spatial audio needs native output; PCM playback cannot preserve the encoded stream.')

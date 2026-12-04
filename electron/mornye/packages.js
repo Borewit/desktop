@@ -147,7 +147,7 @@ function normalizeTrackMetadata(track) {
 
 function trackOf(track, provider, addon = null) {
   const artists=Array.isArray(track.artists)?track.artists.map(a=>typeof a==='string'?a:a.name).filter(Boolean):[String(track.artists || track.artist || '')].filter(Boolean)
-  return {provider,id:String(track.id),title:String(track.name || track.title || '').slice(0,500),artist:artists.join(', '),artists,artistIds:track.artist_id?[String(track.artist_id)]:[],album:albumNameOf(track),albumId:albumIdOf(track),track_num:Number(track.track_number || track.trackNumber)||null,disc_num:Number(track.disc_number || track.discNumber)||null,year:Number(String(track.release_date || '').slice(0,4))||null,isrc:track.isrc || null,genre:track.genre || null,duration:(Number(track.duration_ms ?? track.durationMs)||0)/1000 || null,thumbnail:track.cover_url || track.coverUrl || (typeof track.images==='string'?track.images:null),quality:track.audio_quality || null,atmos_available:hasAtmosMetadata(track)?1:0,atmos_requestable:/^amazon(?:-(?:new|web))?$/i.test(addon?.name || '') && (addon?.manifest?.qualityOptions || []).some(q => q.id === 'ac4')?1:0,spotify_id:track.spotify_id || track.spotifyId || null,deezer_id:track.deezer_id || track.deezerId || null,qobuz_id:track.qobuz_id || track.qobuzId || null,tidal_id:track.tidal_id || track.tidalId || null,kind:'song'}
+  return {provider,id:String(track.id),title:String(track.name || track.title || '').slice(0,500),artist:artists.join(', '),artists,artistIds:track.artist_id?[String(track.artist_id)]:[],album:albumNameOf(track),albumId:albumIdOf(track),track_num:Number(track.track_number || track.trackNumber)||null,disc_num:Number(track.disc_number || track.discNumber)||null,year:Number(String(track.release_date || '').slice(0,4))||null,isrc:track.isrc || null,genre:track.genre || null,duration:(Number(track.duration_ms ?? track.durationMs)||0)/1000 || null,thumbnail:track.cover_url || track.coverUrl || (typeof track.images==='string'?track.images:null),quality:track.audio_quality || null,atmos_available:hasAtmosMetadata(track)?1:0,atmos_requestable:/^amazon(?:-(?:new|web))?$/i.test(addon?.name || '') && (addon?.manifest?.qualityOptions || []).some(q => /^(?:ac-?4|eac3)$/i.test(String(q?.id || '')))?1:0,spotify_id:track.spotify_id || track.spotifyId || null,deezer_id:track.deezer_id || track.deezerId || null,qobuz_id:track.qobuz_id || track.qobuzId || null,tidal_id:track.tidal_id || track.tidalId || null,kind:'song'}
 }
 
 // Move legacy on-disk state without overwriting any Mornye data already present.
@@ -270,10 +270,28 @@ class PackageService {
     })
   }
   repos() {return this.db.prepare('SELECT id,url,name,refreshed_at,error FROM mornye_repositories ORDER BY rowid').all()}
-  async refreshDue(maxAgeMs=6*60*60*1000) {
+  async refreshDue(maxAgeMs=6*60*60*1000, { autoUpdate = true } = {}) {
     const repos=this.repos().filter(repo=>!repo.refreshed_at || Date.now()-repo.refreshed_at>maxAgeMs)
     await Promise.all(repos.map(repo=>this.refreshRepo(repo.id).catch(()=>null)))
+    if (autoUpdate) await this.autoUpdateInstalled().catch(()=>[])
     return this.repos()
+  }
+  /** Automatically updates installed addons from their own origin repository when a newer compatible version is published. */
+  async autoUpdateInstalled() {
+    const updated = []
+    for (const entry of this.catalogue()) {
+      if (!entry.installed || !entry.updateAvailable || !entry.compatible) continue
+      const installed = this.find(keyOf(entry.id))
+      if (!installed || !installed.repository_id || installed.repository_id !== entry.repositoryId) continue
+      try {
+        await this.install({ repositoryId: entry.repositoryId, id: entry.id })
+        updated.push({ id: entry.id, from: entry.installedVersion, to: entry.version })
+        console.log(`[Mornye] Auto-updated ${entry.id} ${entry.installedVersion} -> ${entry.version}`)
+      } catch (error) {
+        console.warn(`[Mornye] Auto-update skipped for ${entry.id}: ${error.message}`)
+      }
+    }
+    return updated
   }
   async addRepo(raw) {
     const url=new URL(String(raw).trim())

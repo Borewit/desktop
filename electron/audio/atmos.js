@@ -407,47 +407,57 @@ function registerAtmosHandlers(ipcMain, { getDB, broadcast }) {
       if (!/^[\w:.-]+$/.test(id) || id.length > 200) return { error: 'Invalid Mornye track ID' }
       const service = require('../mornye/packages').service(getDB())
       const addon = key && service.find(key)
-      const { isAtmosQuality, addonPlaybackQuality } = require('../mornye/playbackQuality')
-      const amazon = /^amazon(?:-(?:new|web))?$/i.test(addon?.name || '')
+      const { addonPlaybackQuality } = require('../mornye/playbackQuality')
       if (!addon) return { error: 'Choose an installed Mornye track' }
-      const options = addon.manifest?.qualityOptions || []
       const selected = addonPlaybackQuality(addon, service.settings(addon))
-      // Saved native preference takes priority. Manual "Play Atmos" may still
-      // choose a manifest Atmos tier when FLAC is configured.
-      const preferred = options.find(q => q.id === selected && isAtmosQuality(q.id))
-      const offered = preferred || options.find(q =>
-        String(q?.id || '').toLowerCase() === (amazon ? 'ac4' : 'dolby_atmos')) ||
-        options.find(q => isAtmosQuality(q.id))
-      if (!offered) return { error: 'This add-on does not advertise a native Atmos-quality tier' }
-      const nativeQuality = offered.id
-      const ac4 = /^ac-?4$/i.test(nativeQuality)
-      if (ac4 && mode !== 'headphones') return { error: 'AC-4 requires Windows native output. Select Headphones / Windows Spatial Sound, not E-AC-3 HDMI passthrough.' }
-      if (ac4 && process.platform !== 'win32') return { error: 'AC-4 native playback currently requires Windows.' }
+      const candidates = selectAddonAtmosTiers(addon, { selected, mode, platform: process.platform })
+      if (!candidates.length) {
+        const hasOnlyAc4 = (addon.manifest?.qualityOptions || []).some(q => /^ac-?4$/i.test(String(q?.id || '')))
+        if (hasOnlyAc4 && mode !== 'headphones') return { error: 'AC-4 requires Windows native output. Select Headphones / Windows Spatial Sound, not E-AC-3 HDMI passthrough.' }
+        if (hasOnlyAc4 && process.platform !== 'win32') return { error: 'AC-4 native playback currently requires Windows.' }
+        return { error: 'This add-on does not advertise a native Atmos-quality tier' }
+      }
       await stop()
       if (generation !== startGeneration) return { error: 'This Atmos request was superseded by a newer request.' }
       session = { proc: null, artifact: null, controller: new AbortController() }
       active = session
       notify({ state: 'loading', provider, id: String(id) })
-      const artifact = await service.download(key, id, {
-        quality: nativeQuality, purpose: 'download', allowAtmos: true, signal: session.controller.signal,
-        onProgress: ({ percent, message }) => {
-          if (active !== session) return
-          const value = Number(percent)
-          notify({ state: 'loading', provider, id: String(id),
-            percent: percent != null && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null,
-            message: String(message || '') })
-        },
-      })
-      session.artifact = artifact
-      if (active !== session) throw new Error('Atmos request was cancelled')
-      if (ac4) {
-        if (artifact.info?.codec !== 'ac4') throw new Error('The addon did not deliver AC-4; no stereo substitution was accepted.')
-      } else if (artifact.info?.codec !== 'eac3') {
-        // packages.download() independently verifies the decoded file's JOC
-        // presentation before returning it. Catalogue tags are not required.
-        throw new Error('The addon did not deliver verified E-AC-3 JOC Atmos audio.')
+      let lastError = null
+      for (const nativeQuality of candidates) {
+        if (active !== session) throw new Error('Atmos request was cancelled')
+        const ac4 = /^ac-?4$/i.test(nativeQuality)
+        let artifact = null
+        try {
+          artifact = await service.download(key, id, {
+            quality: nativeQuality, purpose: 'download', allowAtmos: true, signal: session.controller.signal,
+            onProgress: ({ percent, message }) => {
+              if (active !== session) return
+              const value = Number(percent)
+              notify({ state: 'loading', provider, id: String(id),
+                percent: percent != null && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value) : null,
+                message: String(message || '') })
+            },
+          })
+          session.artifact = artifact
+          if (active !== session) throw new Error('Atmos request was cancelled')
+          if (ac4) {
+            if (artifact.info?.codec !== 'ac4') throw new Error('The addon did not deliver AC-4; no stereo substitution was accepted.')
+          } else if (artifact.info?.codec !== 'eac3') {
+            // packages.download() independently verifies the decoded file's JOC
+            // presentation before returning it. Catalogue tags are not required.
+            throw new Error('The addon did not deliver verified E-AC-3 JOC Atmos audio.')
+          }
+          return await launchFile({ filename: artifact.file, session, provider, id: String(id), device, binary, mode, codec: ac4 ? 'AC-4' : 'E-AC-3 JOC' })
+        } catch (error) {
+          lastError = error
+          if (artifact) {
+            try { await artifact.cleanup() } catch {}
+            if (session.artifact === artifact) session.artifact = null
+          }
+          if (active !== session || session.controller.signal.aborted) throw error
+        }
       }
-      return await launchFile({ filename: artifact.file, session, provider, id: String(id), device, binary, mode, codec: ac4 ? 'AC-4' : 'E-AC-3 JOC' })
+      throw lastError || new Error('The addon did not deliver verified Atmos audio.')
     } catch (error) {
       if (active === session) await stop()
       else { try { await session?.artifact?.cleanup() } catch {} }
@@ -501,8 +511,53 @@ function registerAtmosHandlers(ipcMain, { getDB, broadcast }) {
   return stop
 }
 
+/**
+ * Selects ordered native spatial tiers for a Mornye add-on given the active
+ * output route. Amazon advertises both `ac4` (Windows headphones/Spatial Sound)
+ * and `eac3` (E-AC-3 JOC, playable on HDMI passthrough, macOS, Linux, and
+ * Windows); never silently fall back to stereo.
+ */
+function selectAddonAtmosTiers(addon, { selected, mode = 'hdmi', platform = process.platform } = {}) {
+  const { isAtmosQuality, spatialQuality } = require('../mornye/playbackQuality')
+  const options = addon?.manifest?.qualityOptions || []
+  const amazon = /^amazon(?:-(?:new|web))?$/i.test(addon?.name || '')
+  const canPlayAc4 = mode === 'headphones' && platform === 'win32'
+  const isAc4 = id => /^ac-?4$/i.test(String(id || ''))
+  const isEac3 = id => /^eac3$/i.test(String(id || ''))
+
+  const spatialOptions = options.filter(q => q?.id && spatialQuality(addon, q.id))
+  if (!spatialOptions.length) return []
+
+  const playable = spatialOptions.filter(q => !isAc4(q.id) || canPlayAc4)
+  if (!playable.length) return []
+
+  const ordered = []
+  const push = opt => {
+    if (opt?.id && !ordered.includes(opt.id)) ordered.push(opt.id)
+  }
+
+  // Honor an explicit spatial preference first when the current route can play it.
+  const preferred = playable.find(q => q.id === selected)
+  if (preferred) push(preferred)
+
+  if (amazon) {
+    if (canPlayAc4) {
+      push(playable.find(q => isAc4(q.id)))
+      push(playable.find(q => isEac3(q.id)))
+    } else {
+      // HDMI E-AC-3 passthrough and non-Windows hosts use Amazon's E-AC-3 JOC tier.
+      push(playable.find(q => isEac3(q.id)))
+    }
+  } else {
+    push(playable.find(q => String(q.id).toLowerCase() === 'dolby_atmos'))
+    push(playable.find(q => isAtmosQuality(q.id)))
+  }
+  for (const opt of playable) push(opt)
+  return ordered
+}
+
 module.exports = {
   supportedHost, nativeAtmosAvailable, outputOptions, isConfirmedBitstream,
   mpvCandidates, findMpvBinary, parseAudioDevices, inspectAtmosFile, registerAtmosHandlers,
-  isWindowsDecoderError, offerWindowsCodecHelp,
+  isWindowsDecoderError, offerWindowsCodecHelp, selectAddonAtmosTiers,
 }
