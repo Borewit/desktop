@@ -237,12 +237,10 @@ async function writeFileLyrics(filePath, text, privateTag = null) {
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
   const clean = String(text || '').replace(/\r\n?/g, '\n').trim()
   try {
-    const meta = await tagWriter.parse(filePath)
-    await tagWriter.write(
-      filePath,
-      { lyrics: lyricsPatch(meta, clean) },
-      { appTags: { [PRIVATE_TAG]: clean && privateTag ? privateTag : null } }
-    )
+    await tagWriter.update(filePath, meta => ({
+      patch: { lyrics: lyricsPatch(meta, clean) },
+      appTags: { [PRIVATE_TAG]: clean && privateTag ? privateTag : null },
+    }))
   } catch (e) {
     throw tagWriter.writeError(e, 'Could not write the lyrics')
   }

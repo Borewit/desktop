@@ -81,8 +81,11 @@ function writeTrackNumber(filePath, number) {
 /**
  * assignedNumbers belongs to one download job, so files from a playlist get
  * consecutive numbers even before the scanner has inserted their database rows.
+ *
+ * `hold(target)` is called with the destination before the file is moved there,
+ * so the caller can keep a scan away from it until its track number is written.
  */
-async function placeDownload(db, filePath, relativeFolder, assignedNumbers = {}, explicitRoot = '') {
+async function placeDownload(db, filePath, relativeFolder, assignedNumbers = {}, explicitRoot = '', { hold } = {}) {
   if (!relativeFolder || !String(relativeFolder).trim() || !filePath || !fs.existsSync(filePath)) return { filePath, trackNum: null }
   if (!AUDIO_EXTS.has(path.extname(filePath).toLowerCase())) return { filePath, trackNum: null }
   let dir
@@ -95,6 +98,7 @@ async function placeDownload(db, filePath, relativeFolder, assignedNumbers = {},
   if (!samePath(path.dirname(filePath), dir)) {
     try {
       target = freeName(dir, path.basename(filePath))
+      hold?.(target)
       fs.moveSync(filePath, target, { overwrite: false })
     } catch (error) {
       console.warn('[downloadFolder] Could not move file:', error.message)

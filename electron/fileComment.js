@@ -29,8 +29,7 @@ async function writeFileComment(filePath, value) {
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
   const clean = String(value || '').replace(/\r\n?/g, '\n').trim()
   try {
-    const meta = await tagWriter.parse(filePath)
-    await tagWriter.write(filePath, { comments: commentPatch(meta, clean) })
+    await tagWriter.update(filePath, meta => ({ patch: { comments: commentPatch(meta, clean) } }))
   } catch (e) {
     throw tagWriter.writeError(e)
   }
@@ -60,7 +59,12 @@ async function writeFileGenres(filePath, genres) {
 // Each field: how the editor's value reaches the file's tag.
 const TAG_FIELDS = {
   title: (patch, value) => { patch.title = text(value) || null },
-  artist: (patch, value) => { patch.artist = text(value) || null },
+  // A cleared artist takes the artist list with it: the reader would fill the
+  // artist back in from a list left behind.
+  artist: (patch, value) => {
+    patch.artist = text(value) || null
+    if (!patch.artist) patch.artists = null
+  },
   album: (patch, value) => { patch.album = text(value) || null },
   album_artist: (patch, value) => { patch.albumArtist = text(value) || null },
   track_num: (patch, value) => { if (number(value)) patch.trackNumber = number(value); else patch.track = null },
@@ -91,13 +95,14 @@ async function writeFileTags(filePath, edits = {}) {
   if (!fields.length) return
   if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found')
   try {
-    const meta = await tagWriter.parse(filePath)
-    const patch = {}
-    for (const field of fields) {
-      if (field === 'comment') patch.comments = commentPatch(meta, edits.comment)
-      else TAG_FIELDS[field](patch, edits[field])
-    }
-    await tagWriter.write(filePath, patch)
+    await tagWriter.update(filePath, meta => {
+      const patch = {}
+      for (const field of fields) {
+        if (field === 'comment') patch.comments = commentPatch(meta, edits.comment)
+        else TAG_FIELDS[field](patch, edits[field])
+      }
+      return { patch }
+    })
   } catch (e) {
     throw tagWriter.writeError(e)
   }

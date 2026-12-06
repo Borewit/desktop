@@ -67,3 +67,16 @@ test('moves downloads into the folder, numbers files before indexing, and moves 
   assert.equal(second.trackNum, 2)
   assert.equal(fs.existsSync(second.filePath), true)
 })
+
+test('the destination is handed to the caller to hold before the file arrives there', async t => {
+  const { root, db } = fixture()
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const source = path.join(root, 'Artist', 'song.mp3')
+  mp3(source)
+  const held = []
+  const placed = await placeDownload(db, source, 'Downloads', {}, '', {
+    hold: target => held.push({ target, arrived: fs.existsSync(target) }),
+  })
+  assert.deepEqual(held, [{ target: placed.filePath, arrived: false }])
+  assert.equal(placed.trackNum, 1)
+})

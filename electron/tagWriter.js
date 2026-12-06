@@ -7,6 +7,7 @@
 //     (replaceId3 discards unspecified fields);
 //   - carrying Lokal's own LOKAL_ADDED / LOKAL_LYRICS tags through that upgrade
 //     and mapping them to the format's native field name.
+const path = require('path')
 const mm = require('./musicMetadata')
 
 const APP_TAGS = ['LOKAL_ADDED', 'LOKAL_LYRICS']
@@ -96,12 +97,56 @@ function pictureBytes(picture) {
 
 /** Turn a low-level filesystem error into the message the UI already shows. */
 function writeError(error, fallback) {
-  const busy = /EBUSY|EPERM|EACCES/i.test(String(error?.code || error?.message || ''))
-  return new Error(busy ? 'The file is in use or read-only' : (error?.message || fallback || String(error)))
+  return new Error(isBusyError(error) ? 'The file is in use or read-only' : (error?.message || fallback || String(error)))
+}
+
+/**
+ * Whether a write failed because the file is locked or read-only.
+ *
+ * music-metadata wraps the filesystem error ("Failed to write '<path>'") and
+ * keeps the native one, with its code, in `cause`.
+ */
+function isBusyError(error) {
+  for (let current = error, depth = 0; current && depth < 8; current = current.cause, depth++) {
+    if (/EBUSY|EPERM|EACCES/i.test(`${current.code || ''} ${current.message || ''}`)) return true
+  }
+  return false
+}
+
+// One metadata transaction per file at a time. The writer is async, so two
+// edits of the same file could otherwise both read the old tags and the later
+// rename would undo the earlier edit (an ID3v2.3 upgrade rewrites every field).
+const transactions = new Map()
+
+function serialize(filePath, task) {
+  const resolved = path.resolve(String(filePath))
+  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  const run = (transactions.get(key) || Promise.resolve()).then(task)
+  const settled = run.catch(() => {})
+  transactions.set(key, settled)
+  settled.then(() => { if (transactions.get(key) === settled) transactions.delete(key) })
+  return run
 }
 
 async function parse(filePath, options = {}) {
   return mm.parseFile(filePath, { duration: false, skipCovers: false, ...options })
+}
+
+/**
+ * Read the file's tags, build a patch from them and write it, as one
+ * transaction: nothing else writes this file's tags in between.
+ *
+ * `build(meta)` returns `{ patch, appTags }`, or a falsy value to leave the
+ * file untouched. It must not write this file's tags itself (it would wait for
+ * its own transaction).
+ */
+function update(filePath, build, { options = {} } = {}) {
+  return serialize(filePath, async () => {
+    const meta = await parse(filePath)
+    const change = await build(meta)
+    if (!change) return null
+    return apply(filePath, meta, change.patch || {}, change.appTags || {}, options)
+  })
 }
 
 /**
@@ -110,8 +155,11 @@ async function parse(filePath, options = {}) {
  * `appTags` carries Lokal's own tags ({ LOKAL_ADDED: '...', LOKAL_LYRICS: null })
  * and is mapped to the right native field for the file's format.
  */
-async function write(filePath, patch = {}, { appTags: appValues = {}, options = {} } = {}) {
-  const meta = await parse(filePath)
+function write(filePath, patch = {}, { appTags: appValues = {}, options = {} } = {}) {
+  return update(filePath, () => ({ patch, appTags: appValues }), { options })
+}
+
+function apply(filePath, meta, patch, appValues, options) {
   const replaceId3 = needsReplaceId3(meta)
   const finalPatch = replaceId3 ? { ...meta.common, ...patch } : { ...patch }
   // The reader exposes the year as both `year` and `date`. The writer prefers
@@ -140,6 +188,7 @@ module.exports = {
   appTagKey,
   appTags,
   frontPicture,
+  isBusyError,
   isId3,
   isMp4,
   isVorbis,
@@ -148,6 +197,7 @@ module.exports = {
   pictureBytes,
   replaceFrontPicture,
   tagTypes,
+  update,
   write,
   writeError,
 }

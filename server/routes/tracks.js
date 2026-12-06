@@ -654,108 +654,114 @@ router.put('/:id/genre', (req, res) => {
   res.json({ ok: true })
 })
 
-router.put('/:id', async (req, res) => {
-  const db = getDB()
-  const currentTrack = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id)
-  if (!currentTrack) return res.json({ error: 'Track not found' })
-  const {
-    title,
-    artist,
-    album,
-    album_artist,
-    track_num,
-    year,
-    genre,
-    genres,
-    record_label,
-    explicit,
-    instrumental,
-    clip_url,
-    clip_start,
-    clip_end,
-    clip_zoom,
-    danceability,
-    energy,
-    track_key,
-    loudness,
-    mode,
-    speechiness,
-    acousticness,
-    instrumentalness,
-    liveness,
-    valence,
-    tempo,
-    time_signature,
-  } = req.body
-  const updates = []
-  const params = []
+// Express 4 ignores a rejected handler promise: hand errors to next() so the
+// request still gets its 500.
+router.put('/:id', async (req, res, next) => {
+  try {
+    const db = getDB()
+    const currentTrack = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id)
+    if (!currentTrack) return res.json({ error: 'Track not found' })
+    const {
+      title,
+      artist,
+      album,
+      album_artist,
+      track_num,
+      year,
+      genre,
+      genres,
+      record_label,
+      explicit,
+      instrumental,
+      clip_url,
+      clip_start,
+      clip_end,
+      clip_zoom,
+      danceability,
+      energy,
+      track_key,
+      loudness,
+      mode,
+      speechiness,
+      acousticness,
+      instrumentalness,
+      liveness,
+      valence,
+      tempo,
+      time_signature,
+    } = req.body
+    const updates = []
+    const params = []
   
-  if (title !== undefined) { updates.push('title = ?'); params.push(title) }
-  if (artist !== undefined) { updates.push('artist = ?'); params.push(artist) }
-  if (album !== undefined) { updates.push('album = ?'); params.push(album) }
-  if (album_artist !== undefined) { updates.push('album_artist = ?'); params.push(album_artist) }
-  if (track_num !== undefined) { updates.push('track_num = ?'); params.push(track_num) }
-  if (year !== undefined) { updates.push('year = ?'); params.push(year) }
-  if (record_label !== undefined) { updates.push('record_label = ?'); params.push(record_label) }
-  if (explicit !== undefined) { updates.push('explicit = ?'); params.push(explicit ? 1 : 0) }
-  if (instrumental !== undefined) { updates.push('instrumental = ?'); params.push(instrumental === null ? null : instrumental ? 1 : 0) }
-  if (clip_url !== undefined) { updates.push('clip_url = ?'); params.push(clip_url || null) }
-  if (clip_start !== undefined) { updates.push('clip_start = ?'); params.push(clip_start === '' ? null : clip_start) }
-  if (clip_end !== undefined) { updates.push('clip_end = ?'); params.push(clip_end === '' ? null : clip_end) }
-  if (clip_zoom !== undefined) { updates.push('clip_zoom = ?'); params.push(clip_zoom === '' ? null : clip_zoom) }
-  if (danceability !== undefined) { updates.push('danceability = ?'); params.push(danceability) }
-  if (energy !== undefined) { updates.push('energy = ?'); params.push(energy) }
-  if (track_key !== undefined) { updates.push('track_key = ?'); params.push(track_key) }
-  if (loudness !== undefined) { updates.push('loudness = ?'); params.push(loudness) }
-  if (mode !== undefined) { updates.push('mode = ?'); params.push(mode) }
-  if (speechiness !== undefined) { updates.push('speechiness = ?'); params.push(speechiness) }
-  if (acousticness !== undefined) { updates.push('acousticness = ?'); params.push(acousticness) }
-  if (instrumentalness !== undefined) { updates.push('instrumentalness = ?'); params.push(instrumentalness) }
-  if (liveness !== undefined) { updates.push('liveness = ?'); params.push(liveness) }
-  if (valence !== undefined) { updates.push('valence = ?'); params.push(valence) }
-  if (tempo !== undefined) { updates.push('tempo = ?'); params.push(tempo) }
-  if (time_signature !== undefined) { updates.push('time_signature = ?'); params.push(time_signature) }
+    if (title !== undefined) { updates.push('title = ?'); params.push(title) }
+    if (artist !== undefined) { updates.push('artist = ?'); params.push(artist) }
+    if (album !== undefined) { updates.push('album = ?'); params.push(album) }
+    if (album_artist !== undefined) { updates.push('album_artist = ?'); params.push(album_artist) }
+    if (track_num !== undefined) { updates.push('track_num = ?'); params.push(track_num) }
+    if (year !== undefined) { updates.push('year = ?'); params.push(year) }
+    if (record_label !== undefined) { updates.push('record_label = ?'); params.push(record_label) }
+    if (explicit !== undefined) { updates.push('explicit = ?'); params.push(explicit ? 1 : 0) }
+    if (instrumental !== undefined) { updates.push('instrumental = ?'); params.push(instrumental === null ? null : instrumental ? 1 : 0) }
+    if (clip_url !== undefined) { updates.push('clip_url = ?'); params.push(clip_url || null) }
+    if (clip_start !== undefined) { updates.push('clip_start = ?'); params.push(clip_start === '' ? null : clip_start) }
+    if (clip_end !== undefined) { updates.push('clip_end = ?'); params.push(clip_end === '' ? null : clip_end) }
+    if (clip_zoom !== undefined) { updates.push('clip_zoom = ?'); params.push(clip_zoom === '' ? null : clip_zoom) }
+    if (danceability !== undefined) { updates.push('danceability = ?'); params.push(danceability) }
+    if (energy !== undefined) { updates.push('energy = ?'); params.push(energy) }
+    if (track_key !== undefined) { updates.push('track_key = ?'); params.push(track_key) }
+    if (loudness !== undefined) { updates.push('loudness = ?'); params.push(loudness) }
+    if (mode !== undefined) { updates.push('mode = ?'); params.push(mode) }
+    if (speechiness !== undefined) { updates.push('speechiness = ?'); params.push(speechiness) }
+    if (acousticness !== undefined) { updates.push('acousticness = ?'); params.push(acousticness) }
+    if (instrumentalness !== undefined) { updates.push('instrumentalness = ?'); params.push(instrumentalness) }
+    if (liveness !== undefined) { updates.push('liveness = ?'); params.push(liveness) }
+    if (valence !== undefined) { updates.push('valence = ?'); params.push(valence) }
+    if (tempo !== undefined) { updates.push('tempo = ?'); params.push(tempo) }
+    if (time_signature !== undefined) { updates.push('time_signature = ?'); params.push(time_signature) }
 
-  if (genre !== undefined || genres !== undefined) {
-    const normalizedGenres = genres !== undefined
-      ? normalizeGenresForBatch(genres)
-      : normalizeGenresForBatch(currentTrack.genres || genre || currentTrack.genre)
-    const primaryGenre = genre !== undefined
-      ? (genre || firstGenreForBatch(normalizedGenres))
-      : firstGenreForBatch(normalizedGenres)
-    updates.push('genre = ?')
-    params.push(primaryGenre || null)
-    updates.push('genres = ?')
-    params.push(normalizedGenres)
-  }
-  
-  if (updates.length === 0) return res.json({ error: 'No fields to update' })
-
-  // The editable metadata also belongs in the audio file, not just the database.
-  const tagEdits = require('../../electron/fileComment').fileTagEdits(req.body || {})
-  if (Object.keys(tagEdits).length && !String(currentTrack.file_path || '').startsWith('ghost://') && fs.existsSync(currentTrack.file_path)) {
-    try {
-      await require('../../electron/fileComment').writeFileTags(currentTrack.file_path, tagEdits)
-      require('../../electron/fileStamp').noteFileWritten(db, currentTrack.file_path)
-    } catch (e) { return res.json({ error: `Couldn't save the tags into the file: ${e.message}` }) }
-  }
-
-  params.push(req.params.id)
-  const sql = `UPDATE tracks SET ${updates.join(', ')} WHERE id = ?`
-  const result = db.prepare(sql).run(...params)
-  if (artist !== undefined) {
-    db.prepare('DELETE FROM artist_track_links WHERE track_id = ?').run(req.params.id)
-    for (const name of splitArtists(artist)) {
-      const artistId = resolveArtistId(db, name)
-      db.prepare('INSERT OR IGNORE INTO artist_track_links (artist_id, track_id) VALUES (?, ?)').run(artistId, req.params.id)
+    if (genre !== undefined || genres !== undefined) {
+      const normalizedGenres = genres !== undefined
+        ? normalizeGenresForBatch(genres)
+        : normalizeGenresForBatch(currentTrack.genres || genre || currentTrack.genre)
+      const primaryGenre = genre !== undefined
+        ? (genre || firstGenreForBatch(normalizedGenres))
+        : firstGenreForBatch(normalizedGenres)
+      updates.push('genre = ?')
+      params.push(primaryGenre || null)
+      updates.push('genres = ?')
+      params.push(normalizedGenres)
     }
-    db.prepare('DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM artist_track_links)').run()
+  
+    if (updates.length === 0) return res.json({ error: 'No fields to update' })
+
+    // The editable metadata also belongs in the audio file, not just the database.
+    const tagEdits = require('../../electron/fileComment').fileTagEdits(req.body || {})
+    if (Object.keys(tagEdits).length && !String(currentTrack.file_path || '').startsWith('ghost://') && fs.existsSync(currentTrack.file_path)) {
+      try {
+        await require('../../electron/fileComment').writeFileTags(currentTrack.file_path, tagEdits)
+        require('../../electron/fileStamp').noteFileWritten(db, currentTrack.file_path)
+      } catch (e) { return res.json({ error: `Couldn't save the tags into the file: ${e.message}` }) }
+    }
+
+    params.push(req.params.id)
+    const sql = `UPDATE tracks SET ${updates.join(', ')} WHERE id = ?`
+    const result = db.prepare(sql).run(...params)
+    if (artist !== undefined) {
+      db.prepare('DELETE FROM artist_track_links WHERE track_id = ?').run(req.params.id)
+      for (const name of splitArtists(artist)) {
+        const artistId = resolveArtistId(db, name)
+        db.prepare('INSERT OR IGNORE INTO artist_track_links (artist_id, track_id) VALUES (?, ?)').run(artistId, req.params.id)
+      }
+      db.prepare('DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM artist_track_links)').run()
+    }
+    if (instrumental === 1 || instrumental === true) {
+      clearLyricsStateForTrack(db, req.params.id, currentTrack.file_path)
+    }
+    const track = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id)
+    res.json({ success: true, changes: result.changes, track })
+  } catch (error) {
+    next(error)
   }
-  if (instrumental === 1 || instrumental === true) {
-    clearLyricsStateForTrack(db, req.params.id, currentTrack.file_path)
-  }
-  const track = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id)
-  res.json({ success: true, changes: result.changes, track })
 })
 
 router.post('/batch-update', async (req, res) => {

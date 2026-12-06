@@ -109,66 +109,61 @@ function stripArtistPrefix(title, artist) {
  */
 async function applyTags(filePath, changes = {}) {
   const done = { lyrics: false, cover: false, title: null }
-  let meta
   try {
-    meta = await tagWriter.parse(filePath)
-  } catch {
-    return done
-  }
-  const patch = {}
-  const appTags = {}
-  const common = meta.common || {}
-  try {
-    if (changes.lyrics) {
-      patch.lyrics = lyricsPatch(meta, changes.lyrics)
-      if (changes.privateLyrics) appTags[PRIVATE_TAG] = changes.privateLyrics
-      done.lyrics = true
-    }
-    if (changes.squareCover) {
-      try {
-        const picture = await squareCover(meta)
-        if (picture) { patch.picture = picture; done.cover = true }
-      } catch {}
-    }
-    if (changes.album && isPlaceholderAlbum(common.album)) { patch.album = changes.album; done.album = changes.album }
-    // A source's details (an addon's): only where the file has none.
-    if (changes.year && !common.year) { patch.year = changes.year; done.year = changes.year }
-    if (changes.track && !common.trackNumber) { patch.trackNumber = changes.track; done.track = changes.track }
-    if (changes.disc && !common.discNumber) { patch.discNumber = changes.disc; done.disc = changes.disc }
-    if (changes.isrc && !common.isrcs?.length) { patch.isrcs = changes.isrc; done.isrc = changes.isrc }
-    if (changes.genre && !(common.genres || []).length) { patch.genres = [changes.genre]; done.genre = changes.genre }
-    // Addon downloads can contain yt-dlp's undersized cover already. A
-    // better same-source image should replace that thumbnail, but only when
-    // measured pixels justify it. Never overwrite a decent embedded cover.
-    if (changes.coverBytes) {
-      try {
-        const picture = frontCover(meta)
-        const existing = tagWriter.pictureBytes(picture)
-        const replace = !picture || (changes.upgradeLowResolutionCover &&
-          await shouldUpgradeEmbeddedCover(existing, changes.coverBytes))
-        if (replace) {
-          patch.picture = [{
-            format: changes.coverMime || 'image/jpeg',
-            type: 'Cover (front)',
-            description: 'Cover',
-            data: Buffer.from(changes.coverBytes),
-          }]
-          done.cover = true
-        }
-      } catch {}
-    }
-    if (changes.title || changes.artist) {
-      if (changes.title && changes.title !== common.title) { patch.title = changes.title; done.title = changes.title }
-      if (changes.artist) { patch.artist = changes.artist; done.artist = changes.artist }
-    }
-    if (changes.cleanTitle) {
-      const next = stripArtistPrefix(common.title, common.artist)
-      if (next && next !== common.title) { patch.title = next; done.title = next }
-    }
-
-    if (Object.keys(patch).length || Object.keys(appTags).length) {
-      await tagWriter.write(filePath, patch, { appTags })
-    }
+    // Reading the tags and writing the patch built from them is one transaction.
+    await tagWriter.update(filePath, async meta => {
+      const patch = {}
+      const appTags = {}
+      const common = meta.common || {}
+      if (changes.lyrics) {
+        patch.lyrics = lyricsPatch(meta, changes.lyrics)
+        if (changes.privateLyrics) appTags[PRIVATE_TAG] = changes.privateLyrics
+        done.lyrics = true
+      }
+      if (changes.squareCover) {
+        try {
+          const picture = await squareCover(meta)
+          if (picture) { patch.picture = picture; done.cover = true }
+        } catch {}
+      }
+      if (changes.album && isPlaceholderAlbum(common.album)) { patch.album = changes.album; done.album = changes.album }
+      // A source's details (an addon's): only where the file has none.
+      if (changes.year && !common.year) { patch.year = changes.year; done.year = changes.year }
+      if (changes.track && !common.trackNumber) { patch.trackNumber = changes.track; done.track = changes.track }
+      if (changes.disc && !common.discNumber) { patch.discNumber = changes.disc; done.disc = changes.disc }
+      if (changes.isrc && !common.isrcs?.length) { patch.isrcs = changes.isrc; done.isrc = changes.isrc }
+      if (changes.genre && !(common.genres || []).length) { patch.genres = [changes.genre]; done.genre = changes.genre }
+      // Addon downloads can contain yt-dlp's undersized cover already. A
+      // better same-source image should replace that thumbnail, but only when
+      // measured pixels justify it. Never overwrite a decent embedded cover.
+      if (changes.coverBytes) {
+        try {
+          const picture = frontCover(meta)
+          const existing = tagWriter.pictureBytes(picture)
+          const replace = !picture || (changes.upgradeLowResolutionCover &&
+            await shouldUpgradeEmbeddedCover(existing, changes.coverBytes))
+          if (replace) {
+            patch.picture = [{
+              format: changes.coverMime || 'image/jpeg',
+              type: 'Cover (front)',
+              description: 'Cover',
+              data: Buffer.from(changes.coverBytes),
+            }]
+            done.cover = true
+          }
+        } catch {}
+      }
+      if (changes.title || changes.artist) {
+        if (changes.title && changes.title !== common.title) { patch.title = changes.title; done.title = changes.title }
+        // The reader prefers a stored artist list, so drop it with the old credit.
+        if (changes.artist) { patch.artist = changes.artist; patch.artists = null; done.artist = changes.artist }
+      }
+      if (changes.cleanTitle) {
+        const next = stripArtistPrefix(common.title, common.artist)
+        if (next && next !== common.title) { patch.title = next; done.title = next }
+      }
+      return Object.keys(patch).length || Object.keys(appTags).length ? { patch, appTags } : null
+    })
   } catch {
     return { lyrics: false, cover: false, title: null }
   }

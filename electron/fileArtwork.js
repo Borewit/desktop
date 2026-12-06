@@ -30,19 +30,17 @@ async function normalizeArtwork(imageData) {
 /** Replace only the front-cover image, preserving other embedded picture types. */
 async function writeEmbeddedArtwork(filePath, jpegBytes) {
   if (!filePath || !path.isAbsolute(filePath) || !fs.existsSync(filePath)) throw new Error('Audio file not found')
+  const tagWriter = require('./tagWriter')
   try {
-    const tagWriter = require('./tagWriter')
-    const meta = await tagWriter.parse(filePath)
     const cover = {
       format: 'image/jpeg',
       type: 'Cover (front)',
       description: '',
       data: Buffer.from(jpegBytes),
     }
-    await tagWriter.write(filePath, { picture: tagWriter.replaceFrontPicture(meta, cover) })
+    await tagWriter.update(filePath, meta => ({ patch: { picture: tagWriter.replaceFrontPicture(meta, cover) } }))
   } catch (error) {
-    const busy = /EBUSY|EPERM|EACCES/i.test(String(error?.code || error?.message || ''))
-    throw new Error(busy
+    throw new Error(tagWriter.isBusyError(error)
       ? 'The audio file is in use or read-only'
       : `Could not embed artwork in the audio file: ${error?.message || String(error)}`)
   }
